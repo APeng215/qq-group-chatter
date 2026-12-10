@@ -897,6 +897,11 @@ def _known_user_ids(job: LongTermMemoryIngestionJob) -> set[str]:
         _add_known_message_user(user_ids, message)
     for record in job.conversation_archive:
         _add_known_archive_user(user_ids, record)
+    for source in [job.context, *job.short_term_messages, *job.conversation_archive]:
+        user_ids.update(source.mentioned_user_ids)
+        if source.quoted_message and source.quoted_message.user_id:
+            user_ids.add(source.quoted_message.user_id)
+    user_ids.discard(job.context.bot_user_id)
     return user_ids
 
 

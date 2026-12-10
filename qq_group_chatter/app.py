@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass
 from qq_group_chatter.agent.tools import ToolRegistry, setting
 from qq_group_chatter.services.deepseek_search import DeepSeekSearchClient
+from qq_group_chatter.services.group_tools import GroupTools
+from qq_group_chatter.services.team_tools import TeamTools
 from pathlib import Path
 from typing import Any
 
@@ -282,6 +284,8 @@ def create_default_application(
     )
     web_search = None
     tools = ToolRegistry()
+    for tool in GroupTools().tools():
+        tools.register(tool)
     if _read_bool("WEB_SEARCH_ENABLED", True):
         key = setting("DEEPSEEK_API_KEY", "")
         if not key:
@@ -307,6 +311,8 @@ def create_default_application(
         web_search=web_search,
         image_service=image_service,
     )
+    for tool in TeamTools(record_sent_message=orchestrator.record_sent_message).tools():
+        tools.register(tool)
     return ChatBotApplication(
         orchestrator=orchestrator,
         long_term_memory=long_term_memory,

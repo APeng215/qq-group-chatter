@@ -90,9 +90,10 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                                     except Exception:
                                         pass
                             async with asyncio.timeout(limits.tool_timeout):
-                                value = await registry.call(name, arguments)
+                                value = await registry.call(name, arguments, context=context)
                             output = json.dumps(value, ensure_ascii=False, default=str)
-                            cache[key] = output
+                            if name in registry.tools and registry.tools[name].cacheable:
+                                cache[key] = output
                     except (ValueError, TypeError):
                         output = json.dumps({"error": "invalid_arguments", "message": "Provide a JSON object matching the tool schema"})
                     except TimeoutError:

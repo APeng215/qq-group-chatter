@@ -1,4 +1,5 @@
 from __future__ import annotations
+from qq_group_chatter.models import reference_text
 
 import json
 from dataclasses import dataclass, replace
@@ -497,9 +498,9 @@ def _format_short_term_history(messages: list[ChatMessage]) -> str:
         speaker = _format_message_speaker(item)
         timestamp = format_time_text(item.timestamp)
         if timestamp is None:
-            lines.append(f"{speaker} {item.content}")
+            lines.append(f"{speaker} {item.content}{reference_text(item)}")
         else:
-            lines.append(f"[{timestamp}] {speaker} {item.content}")
+            lines.append(f"[{timestamp}] {speaker} {item.content}{reference_text(item)}")
     return "\n".join(lines)
 
 
@@ -517,6 +518,7 @@ def _format_conversation_archive(records: list[ConversationArchiveRecord]) -> st
             if record.is_semantic_hit
             else record.content
         )
+        content += reference_text(record)
         if timestamp is None:
             lines.append(f"- {speaker} {content}")
         else:
@@ -578,6 +580,8 @@ def _format_quoted_message(
 ) -> str:
     if not context.reply_to_message_id:
         return ""
+    if context.quoted_message is not None:
+        return "当前消息引用：" + reference_text(context)
     quoted = _find_message_by_id(short_term_messages, context.reply_to_message_id)
     if quoted is None:
         return (

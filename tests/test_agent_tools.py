@@ -44,6 +44,36 @@ async def test_tools_continue_cache_and_keep_reasoning_private():
     assert model.messages[1][2]["reasoning_content"] == "private thought"
     assert model.messages[1][3]["tool_call_id"] == "c1"
 
+
+async def test_tool_loop_passes_trusted_context_without_exposing_it_in_schema():
+    received = []
+
+    async def tool(*, context):
+        received.append(context.round_id)
+        return {"group_name": "test"}
+
+    registry = ToolRegistry()
+    registry.register(AgentTool("group_info", "group", {"type": "object", "additionalProperties": False},
+                                tool, requires_context=True))
+    model = Model([("", [call("group_info", {})]), ("done", [])])
+    assert await run(model, registry) == "done"
+    assert received == ["round"]
+    assert "context" not in str(registry.definitions())
+
+
+async def test_mutable_tool_results_are_not_cached():
+    calls = []
+
+    async def roster():
+        calls.append(True)
+        return {"total": len(calls)}
+
+    registry = ToolRegistry()
+    registry.register(AgentTool("roster", "roster", {"type": "object"}, roster, cacheable=False))
+    model = Model([("", [call("roster", {})]), ("", [call("roster", {}, "c2")]), ("done", [])])
+    assert await run(model, registry) == "done"
+    assert len(calls) == 2
+
 async def test_schema_errors_unknown_tools_and_timeout_recover():
     async def slow(query):
         await asyncio.sleep(1)

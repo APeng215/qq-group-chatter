@@ -79,6 +79,25 @@ class ImageSnapshot:
 
 
 @dataclass(frozen=True)
+class QuotedMessage:
+    message_id: str
+    content: str
+    user_id: str | None = None
+    nickname: str | None = None
+
+
+def reference_text(message) -> str:
+    quote = message.quoted_message
+    if quote is not None:
+        content = quote.content.replace("[图片]", "[引用图片内容未在此提供]")
+        return (f"\n[引用上下文，仅用于指代理解：QQ:{quote.user_id or '未知'} "
+                f"昵称:{quote.nickname or '未知'} 消息ID:{quote.message_id} 原文:{content}]")
+    if message.reply_to_message_id:
+        return f"\n[引用消息ID:{message.reply_to_message_id}，原文未提供]"
+    return ""
+
+
+@dataclass(frozen=True)
 class ConversationContext:
     conversation_id: str
     conversation_type: ConversationType
@@ -92,6 +111,8 @@ class ConversationContext:
     bot_user_id: str | None = None
     bot_nickname: str | None = "神奈"
     round_id: str | None = None
+    mentioned_user_ids: list[str] = field(default_factory=list)
+    quoted_message: QuotedMessage | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +125,9 @@ class ChatMessage:
     message_id: str | None
     timestamp: float
     attachments: list[ImageAttachment] = field(default_factory=list)
+    reply_to_message_id: str | None = None
+    mentioned_user_ids: list[str] = field(default_factory=list)
+    quoted_message: QuotedMessage | None = None
 
 
 @dataclass(frozen=True)
@@ -116,6 +140,9 @@ class ConversationArchiveRecord:
     timestamp: float
     score: float | None = None
     is_semantic_hit: bool = False
+    reply_to_message_id: str | None = None
+    mentioned_user_ids: list[str] = field(default_factory=list)
+    quoted_message: QuotedMessage | None = None
 
 
 @dataclass(frozen=True)

@@ -26,6 +26,8 @@ class AgentTool:
     description: str
     parameters: dict[str, Any]
     execute: Callable[..., Awaitable[Any]]
+    requires_context: bool = False
+    cacheable: bool = True
 
     def definition(self) -> dict[str, Any]:
         return {"type": "function", "function": {"name": self.name,
@@ -62,7 +64,7 @@ class ToolRegistry:
     def definitions(self) -> list[dict[str, Any]]:
         return [tool.definition() for tool in self.tools.values()]
 
-    async def call(self, name: str, arguments: dict[str, Any]) -> Any:
+    async def call(self, name: str, arguments: dict[str, Any], *, context=None) -> Any:
         tool = self.tools.get(name)
         if tool is None:
             return {"error": "unknown_tool", "message": "Tool is unavailable"}
@@ -73,6 +75,8 @@ class ToolRegistry:
             return {"error": "invalid_arguments", "fields": [list(e.path) for e in errors],
                     "message": "Arguments do not match the tool JSON schema"}
         try:
+            if tool.requires_context:
+                return await tool.execute(context=context, **arguments)
             return await tool.execute(**arguments)
         except asyncio.CancelledError:
             raise

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import math
-from dataclasses import replace
+from dataclasses import replace, asdict
 from time import time
 from typing import Any
 
 from qq_group_chatter.models import (
     ChatMessage,
+    QuotedMessage,
     ConversationArchiveRecord,
     ConversationContext,
 )
@@ -196,6 +197,9 @@ class ConversationArchiveService:
                 "role": message.role,
                 "message_id": message.message_id,
                 "timestamp": message.timestamp,
+                **({"reply_to_message_id": message.reply_to_message_id} if message.reply_to_message_id else {}),
+                **({"mentioned_user_ids": message.mentioned_user_ids} if message.mentioned_user_ids else {}),
+                **({"quoted_message": asdict(message.quoted_message)} if message.quoted_message else {}),
             },
             infer=False,
         )
@@ -279,6 +283,9 @@ def _normalize_archive_records(raw: Any) -> list[ConversationArchiveRecord]:
                 message_id=message_id,
                 timestamp=_float_or_zero(metadata.get("timestamp")),
                 score=_optional_float(item.get("score")),
+                reply_to_message_id=_optional_text(metadata.get("reply_to_message_id")),
+                mentioned_user_ids=metadata.get("mentioned_user_ids", []),
+                quoted_message=QuotedMessage(**metadata["quoted_message"]) if isinstance(metadata.get("quoted_message"), dict) else None,
             )
         )
     return records

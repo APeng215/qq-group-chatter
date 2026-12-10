@@ -9,6 +9,7 @@ from typing import Any, Protocol
 from qq_group_chatter.agent.chat_agent import ChatDecision, ChatReplyDecision, WebSearchDecision
 from qq_group_chatter.models import (
     ChatMessage,
+    QuotedMessage,
     ImageAttachment,
     ImageSnapshot,
     ConversationArchiveRecord,
@@ -112,6 +113,27 @@ class ChatOrchestrator:
     def referenced_image_ids(self) -> set[str]:
         return self._short_term_memory.referenced_image_ids()
 
+    async def get_message(self, conversation_id, message_id):
+        lookup = getattr(self._short_term_memory, "get_message", None)
+        return await lookup(conversation_id, message_id) if lookup else None
+
+    async def resolve_context(self, context):
+        quote = context.quoted_message
+        if context.reply_to_message_id and quote is None:
+            message = await self.get_message(context.conversation_id, context.reply_to_message_id)
+            if message is not None:
+                quote = QuotedMessage(message.message_id, message.content, message.user_id, message.nickname)
+        return replace(context, quoted_message=quote, is_addressed_to_bot=context.is_addressed_to_bot or bool(
+            quote and context.bot_user_id and quote.user_id == context.bot_user_id))
+
+    async def record_sent_message(self, *, context, content, message_id=None, mentioned_user_ids=None):
+        message = ChatMessage(conversation_id=context.conversation_id, role="assistant", content=content,
+            user_id=context.bot_user_id, nickname=context.bot_nickname,
+            message_id=str(message_id) if message_id is not None else None, timestamp=time(),
+            mentioned_user_ids=mentioned_user_ids or [])
+        await self._short_term_memory.add_message(message)
+        await self._archive_message(message)
+
     async def handle_message(
         self,
         *,
@@ -128,7 +150,7 @@ class ChatOrchestrator:
             ).inc()
             return None
 
-        context = replace(context, round_id=uuid4().hex)
+        context = replace(await self.resolve_context(context), round_id=uuid4().hex)
         with observe_duration(
             metric=RESPONSE_LATENCY_SECONDS,
             log_name="message_handled",
@@ -221,6 +243,9 @@ class ChatOrchestrator:
             message_id=context.message_id,
             timestamp=context.timestamp,
             attachments=prepared,
+            reply_to_message_id=context.reply_to_message_id,
+            mentioned_user_ids=context.mentioned_user_ids,
+            quoted_message=context.quoted_message,
         )
         await self._short_term_memory.add_message(message)
         await self._archive_message(message)
@@ -275,19 +300,10 @@ class ChatOrchestrator:
         on_memory_error_notice: Callable[[str], Awaitable[None] | None] | None = None,
         *,
         message_id: str | int | None = None,
+        already_recorded: bool = False,
     ) -> str | None:
-        await self._short_term_memory.add_message(
-            assistant_message := ChatMessage(
-                conversation_id=reply.context.conversation_id,
-                role="assistant",
-                content=reply.content,
-                user_id=reply.context.bot_user_id,
-                nickname=reply.context.bot_nickname,
-                message_id=str(message_id) if message_id is not None else None,
-                timestamp=reply.timestamp,
-            )
-        )
-        await self._archive_message(assistant_message)
+        if not already_recorded:
+            await self.record_sent_message(context=reply.context, content=reply.content, message_id=message_id)
         MESSAGES_TOTAL.labels(
             conversation_type=reply.context.conversation_type,
             result="replied",

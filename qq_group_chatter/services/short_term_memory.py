@@ -6,7 +6,7 @@ from collections import defaultdict, deque
 from dataclasses import asdict
 from pathlib import Path
 
-from qq_group_chatter.models import ChatMessage, ImageAttachment
+from qq_group_chatter.models import ChatMessage, ImageAttachment, QuotedMessage
 
 
 class ShortTermMemoryService:
@@ -36,6 +36,10 @@ class ShortTermMemoryService:
         async with self._lock:
             self._histories.pop(conversation_id, None)
             self._persist_locked()
+
+    async def get_message(self, conversation_id: str, message_id: str) -> ChatMessage | None:
+        async with self._lock:
+            return next((m for m in reversed(self._histories[conversation_id]) if m.message_id == message_id), None)
 
     def referenced_image_ids(self) -> set[str]:
         return {a.resource_id for messages in self._histories.values()
@@ -83,6 +87,9 @@ def _loads_message(line: str) -> ChatMessage | None:
             message_id=_optional_text(data.get("message_id")),
             timestamp=float(data["timestamp"]),
             attachments=[ImageAttachment(**item) for item in data.get("attachments", [])],
+            reply_to_message_id=data.get("reply_to_message_id"),
+            mentioned_user_ids=data.get("mentioned_user_ids", []),
+            quoted_message=QuotedMessage(**data["quoted_message"]) if data.get("quoted_message") else None,
         )
     except (KeyError, TypeError, ValueError):
         return None

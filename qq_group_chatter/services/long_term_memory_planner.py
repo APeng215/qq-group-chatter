@@ -1,4 +1,5 @@
 from __future__ import annotations
+from qq_group_chatter.models import reference_text
 
 from dataclasses import replace
 import json
@@ -158,7 +159,7 @@ class LongTermMemoryPlanner:
             current_user_nickname=_display_nickname(context.nickname),
             known_users_json=_known_users_json(known_users),
             user_message=user_message,
-            short_term_history=_format_short_term_history(history_messages),
+            short_term_history=_format_short_term_history(history_messages) + reference_text(context),
             conversation_archive_section=_format_conversation_archive_reference(
                 conversation_archive
             ),
@@ -269,7 +270,7 @@ def _collect_known_users(
         source: str,
     ) -> None:
         resolved_user_id = _user_key(user_id)
-        if resolved_user_id is None or resolved_user_id == "未知":
+        if resolved_user_id is None or resolved_user_id == "未知" or resolved_user_id == context.bot_user_id:
             return
         existing = users.setdefault(
             resolved_user_id,
@@ -296,6 +297,11 @@ def _collect_known_users(
     for message in short_term_messages:
         if message.role == "user":
             add_user(message.user_id, message.nickname, source="short_term")
+    for source in [context, *short_term_messages, *conversation_archive]:
+        for uid in source.mentioned_user_ids:
+            add_user(uid, None, source="mention")
+        if source.quoted_message is not None:
+            add_user(source.quoted_message.user_id, source.quoted_message.nickname, source="quote")
     for record in conversation_archive:
         if record.role == "user":
             add_user(record.user_id, record.nickname, source="conversation_archive")
@@ -359,7 +365,7 @@ def _format_short_term_history(messages: list[ChatMessage]) -> str:
     lines = []
     for message in messages:
         speaker = _message_speaker(message)
-        lines.append(f"- {speaker} {message.content}")
+        lines.append(f"- {speaker} {message.content}{reference_text(message)}")
     return "\n".join(lines)
 
 
@@ -372,7 +378,7 @@ def _format_conversation_archive_reference(records: list[ConversationArchiveReco
     ]
     for record in records:
         speaker = _archive_speaker(record)
-        lines.append(f"- [{_format_archive_time(record.timestamp)}] {speaker} {record.content}")
+        lines.append(f"- [{_format_archive_time(record.timestamp)}] {speaker} {record.content}{reference_text(record)}")
     return "\n".join(lines)
 
 

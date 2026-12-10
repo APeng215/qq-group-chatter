@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+import re
+from dataclasses import replace
 from time import time
 from qq_group_chatter.agent.tools import setting
 
 CHAT_KEYWORD_TRIGGER_ENABLED = setting("CHAT_KEYWORD_TRIGGER_ENABLED", "true").lower() not in {"0", "false", "off", "no"}
-from qq_group_chatter.models import PendingAssistantReply, ImageAttachment
+from qq_group_chatter.models import PendingAssistantReply, ImageAttachment, QuotedMessage
 from qq_group_chatter.observability import record_error
 from qq_group_chatter.orchestrator import ChatOrchestrator
 
@@ -46,7 +49,9 @@ async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: Cha
         context = _context_from_event(event)
         if context is None:
             return
-        if not should_reply_to_message(event):
+        if hasattr(orchestrator, "resolve_context"):
+            context = await orchestrator.resolve_context(context)
+        if not should_reply_to_message(event) and not context.is_addressed_to_bot:
             attachments = _image_attachments_from_event(event)
             await orchestrator.record_user_message(context=context, user_message=text,
                 **({"attachments": attachments} if attachments else {}))
@@ -70,7 +75,7 @@ def _context_from_event(event) -> ConversationContext | None:
 
     if GroupMessageEvent is not object and isinstance(event, GroupMessageEvent):
         display_name = _sender_text(sender, "card") or nickname
-        return build_group_conversation_context(
+        return _enrich_context(build_group_conversation_context(
             group_id=getattr(event, "group_id"),
             user_id=user_id,
             message_id=message_id,
@@ -80,9 +85,9 @@ def _context_from_event(event) -> ConversationContext | None:
             reply_to_message_id=reply_to_message_id,
             bot_user_id=bot_user_id,
             bot_nickname="神奈",
-        )
+        ), event)
     if PrivateMessageEvent is not object and isinstance(event, PrivateMessageEvent):
-        return build_private_conversation_context(
+        return _enrich_context(build_private_conversation_context(
             user_id=user_id,
             message_id=message_id,
             nickname=nickname,
@@ -91,8 +96,27 @@ def _context_from_event(event) -> ConversationContext | None:
             reply_to_message_id=reply_to_message_id,
             bot_user_id=bot_user_id,
             bot_nickname="神奈",
-        )
+        ), event)
     return None
+
+
+def _enrich_context(context, event):
+    mentions = []
+    for segment in getattr(event, "original_message", None) or getattr(event, "message", None) or []:
+        if _segment_value(segment, "type") == "at":
+            uid = str(_segment_value(_segment_value(segment, "data") or {}, "qq") or "")
+            if uid.isdecimal() and uid not in mentions:
+                mentions.append(uid)
+    reply = getattr(event, "reply", None)
+    quote = None
+    if reply is not None and context.reply_to_message_id:
+        message = _segment_value(reply, "message")
+        sender = _segment_value(reply, "sender")
+        if message is not None:
+            quote = QuotedMessage(context.reply_to_message_id, _segments_text(message),
+                _optional_event_text(_segment_value(sender, "user_id")),
+                _optional_event_text(_segment_value(sender, "card") or _segment_value(sender, "nickname")))
+    return replace(context, mentioned_user_ids=mentions, quoted_message=quote)
 
 
 def _optional_event_text(value) -> str | None:
@@ -113,11 +137,20 @@ def _sender_text(sender, field: str) -> str | None:
 
 
 def _message_text_from_event(event) -> str:
-    segments = getattr(event, "message", None)
+    segments = getattr(event, "original_message", None) or getattr(event, "message", None)
     if segments is None:
         text = str(event.get_plaintext()).strip()
         return text or _bare_mention_text(event)
 
+    text = _segments_text(segments, bot_user_id=str(getattr(event, "self_id", "")))
+    if text:
+        return text
+    if _reply_to_message_id_from_event(event):
+        return "[引用了一条消息，未附文字]"
+    return _bare_mention_text(event)
+
+
+def _segments_text(segments, *, bot_user_id=None) -> str:
     parts: list[str] = []
     for segment in segments:
         segment_type = _segment_value(segment, "type")
@@ -128,11 +161,21 @@ def _message_text_from_event(event) -> str:
                 parts.append(str(text).strip())
         elif segment_type == "image":
             parts.append("[图片]")
-
-    if parts:
-        return " ".join(parts)
-    text = str(event.get_plaintext()).strip()
-    return text or _bare_mention_text(event)
+        elif segment_type == "at":
+            uid = str(_segment_value(data, "qq") or "")
+            if uid == bot_user_id:
+                continue
+            if uid == "all":
+                parts.append("[提及全体成员]")
+            elif uid.isdecimal():
+                parts.append(f"[提及用户 QQ:{uid}]")
+        elif segment_type == "reply":
+            continue
+        else:
+            kind = {"record": "语音", "video": "视频", "file": "文件", "forward": "合并转发",
+                    "json": "卡片", "xml": "卡片", "face": "QQ表情"}.get(segment_type, "非文字消息")
+            parts.append(f"[{kind}：内容未读取]")
+    return " ".join(parts).strip()
 
 
 def _is_addressed_to_bot(event) -> bool:
@@ -252,8 +295,17 @@ async def _send_reply_and_record(
     reply: PendingAssistantReply,
     orchestrator: ChatOrchestrator,
 ) -> None:
+    paragraphs = [part.strip() for part in re.split(r"\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*", reply.content) if part.strip()]
+    # Record the complete reply once, only after all paragraphs were sent.
+    send_result = None
     try:
-        send_result = await bot.send(event, reply.content)
+        for index, paragraph in enumerate(paragraphs or [reply.content]):
+            if index:
+                await asyncio.sleep(1)
+            send_result = await bot.send(event, paragraph)
+            if hasattr(orchestrator, "record_sent_message"):
+                await orchestrator.record_sent_message(context=reply.context, content=paragraph,
+                    message_id=_optional_event_text(_segment_value(send_result, "message_id")))
     except Exception as exc:
         record_error("send_reply", exc)
         raise
@@ -263,6 +315,7 @@ async def _send_reply_and_record(
     notice = await orchestrator.record_assistant_reply(
         reply,
         on_memory_error_notice=on_memory_error_notice,
+        **({"already_recorded": True} if hasattr(orchestrator, "record_sent_message") else {}),
         message_id=_optional_event_text(
             _segment_value(send_result, "message_id")
         ),

@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from dataclasses import replace
 
 import pytest
 
@@ -400,6 +401,50 @@ async def test_send_reply_records_assistant_after_send_success():
     assert bot.sent == [{"event": source_event, "message": "ok"}]
     assert orchestrator.recorded == [reply]
     assert orchestrator.recorded_message_ids == ["987654"]
+
+
+@pytest.mark.parametrize("separator", ["\n\n", "\r\n\r\n", "\n \t\n\n"])
+async def test_send_reply_sends_paragraphs_with_delay_and_records_once(monkeypatch, separator):
+    actions = []
+    orchestrator = FakeOrchestrator()
+
+    class RecordingBot(FakeBot):
+        async def send(self, event, message):
+            assert orchestrator.recorded == []
+            actions.append(message)
+            await super().send(event, message)
+            return {"message_id": len(self.sent)}
+
+    async def sleep(seconds):
+        actions.append(seconds)
+
+    monkeypatch.setattr("qq_group_chatter.plugins.chat.asyncio.sleep", sleep)
+    reply = replace(pending_reply(), content=separator.join(["第一段\n仍在第一段", "第二段", "第三段"]))
+    await _send_reply_and_record(RecordingBot(), event(to_me=True), reply, orchestrator)
+
+    assert actions == ["第一段\n仍在第一段", 1, "第二段", 1, "第三段"]
+    assert orchestrator.recorded == [reply]
+    assert orchestrator.recorded_message_ids == ["3"]
+
+
+async def test_send_reply_stops_on_partial_failure_without_recording_full_reply(monkeypatch):
+    class FailingBot(FakeBot):
+        async def send(self, event, message):
+            if self.sent:
+                raise RuntimeError("second paragraph failed")
+            return await super().send(event, message)
+
+    async def sleep(seconds):
+        pass
+
+    monkeypatch.setattr("qq_group_chatter.plugins.chat.asyncio.sleep", sleep)
+    bot = FailingBot()
+    orchestrator = FakeOrchestrator()
+    reply = replace(pending_reply(), content="第一段\n\n第二段\n\n第三段")
+    with pytest.raises(RuntimeError, match="second paragraph failed"):
+        await _send_reply_and_record(bot, event(to_me=True), reply, orchestrator)
+    assert [item["message"] for item in bot.sent] == ["第一段"]
+    assert orchestrator.recorded == []
 
 
 async def test_send_reply_sends_memory_error_notice_after_record_success():
