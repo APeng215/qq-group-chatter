@@ -94,6 +94,28 @@ async def test_limits_and_round_timeout():
             await asyncio.sleep(1)
     assert "限制" in await run(Slow(), registry, limits=AgentLimits(round_timeout=.01))
 
+
+async def test_default_loop_exceeds_previous_model_and_tool_limits():
+    executed = []
+    async def tool(user_id):
+        executed.append(user_id)
+        return {"added": user_id}
+    registry = ToolRegistry()
+    registry.register(AgentTool("add", "add", {"type": "object"}, tool))
+    model = Model([("", [call("add", {"user_id": str(i)}, str(i))]) for i in range(20)] + [("all added", [])])
+    assert await run(model, registry) == "all added"
+    assert len(executed) == 20
+    assert len(model.messages) == 21
+    assert len([m for m in model.messages[-1] if m["role"] == "tool"]) == 20
+
+
+def test_zero_env_disables_count_limits(monkeypatch):
+    monkeypatch.setenv("AGENT_MAX_MODEL_CALLS", "0")
+    monkeypatch.setenv("AGENT_MAX_TOOL_CALLS", "0")
+    assert AgentLimits.from_env().model_calls == AgentLimits.from_env().tool_calls == 0
+    with pytest.raises(ValueError):
+        AgentLimits(model_calls=-1)
+
 async def test_search_fetch_retry_and_truncation(monkeypatch):
     requests = []
     def respond(request):

@@ -200,13 +200,13 @@ MCP URL 不允许嵌入凭据或查询参数。MCP 服务不可用时隔离该�
 默认执行预算可通过以下变量配置：
 
 ```dotenv
-AGENT_MAX_MODEL_CALLS=8
-AGENT_MAX_TOOL_CALLS=12
+AGENT_MAX_MODEL_CALLS=0
+AGENT_MAX_TOOL_CALLS=0
 AGENT_TOOL_TIMEOUT_SECONDS=20
 AGENT_ROUND_TIMEOUT_SECONDS=120
 ```
 
-本轮重复工具和参数复用结果；最后一次模型调用停止使用工具并整理已有信息。
+模型请求和工具执行默认不限制次数（`0`）；需要时可设为正整数恢复次数限制。单工具和整轮超时仍生效。本轮可缓存工具的重复参数复用结果；名单维护工具不缓存结果。启用次数限制时，最后一次模型调用停止使用工具并整理已有信息。
 `/console` 按轮次显示模型步骤，工具页展示调用参数、结果、耗时和缓存标记。
 过程提示和工具消息不写入短期聊天记忆，也不作为长期记忆事实。
 

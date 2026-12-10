@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import json
 import time
+from itertools import count
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,19 +14,19 @@ from qq_group_chatter.observability import LLM_LATENCY_SECONDS, observe_duration
 
 @dataclass(frozen=True)
 class AgentLimits:
-    model_calls: int = 8
-    tool_calls: int = 12
+    model_calls: int = 0  # Zero means unlimited.
+    tool_calls: int = 0
     tool_timeout: float = 20
     round_timeout: float = 120
 
     def __post_init__(self):
-        if min(self.model_calls, self.tool_calls, self.tool_timeout, self.round_timeout) <= 0:
-            raise ValueError("Agent limits must be positive")
+        if min(self.model_calls, self.tool_calls) < 0 or min(self.tool_timeout, self.round_timeout) <= 0:
+            raise ValueError("Call limits must be nonnegative and timeouts must be positive")
 
     @classmethod
     def from_env(cls):
-        return cls(int(setting("AGENT_MAX_MODEL_CALLS", "8")),
-                   int(setting("AGENT_MAX_TOOL_CALLS", "12")),
+        return cls(int(setting("AGENT_MAX_MODEL_CALLS", "0")),
+                   int(setting("AGENT_MAX_TOOL_CALLS", "0")),
                    float(setting("AGENT_TOOL_TIMEOUT_SECONDS", "20")),
                    float(setting("AGENT_ROUND_TIMEOUT_SECONDS", "120")))
 
@@ -44,8 +45,11 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
             store.record_result(trace_id=last_trace, parsed_action=action, **kwargs)
     try:
         async with asyncio.timeout(limits.round_timeout):
-            for step in range(limits.model_calls):
-                final_step = step == limits.model_calls - 1 or executions >= limits.tool_calls
+            for step in count():
+                if limits.model_calls and step >= limits.model_calls:
+                    break
+                final_step = bool((limits.model_calls and step == limits.model_calls - 1)
+                                  or (limits.tool_calls and executions >= limits.tool_calls))
                 if final_step:
                     messages.append({"role": "user", "content":
                         "本轮执行预算即将用尽。停止调用工具，依据已有结果回答，并明确尚未完成的部分。"})
@@ -76,7 +80,7 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                         if key in cache:
                             output = cache[key]
                             cached = True
-                        elif final_step or executions >= limits.tool_calls:
+                        elif final_step or (limits.tool_calls and executions >= limits.tool_calls):
                             output = json.dumps({"error": "tool_call_limit", "message": "Stop using tools and answer with available evidence"})
                         else:
                             executions += 1
@@ -105,6 +109,7 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                 record("tools", tool_events=records)
     except TimeoutError:
         termination = "round_timeout"
-    answer = "这次处理达到时间或调用次数限制，还没能完成可靠的整理。你可以缩小问题范围再让我试试。"
+    reason = "时间限制" if termination == "round_timeout" else "调用次数限制"
+    answer = f"这次处理达到{reason}，还没能完成可靠的整理。你可以缩小问题范围再让我试试。"
     record("fallback", fallback_reason=termination, final_reply=answer)
     return answer
