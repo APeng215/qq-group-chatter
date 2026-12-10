@@ -79,8 +79,9 @@ LONG_TERM_MEMORY_SEMANTIC_WEIGHT=0.85
 LONG_TERM_MEMORY_RECENCY_WEIGHT=0.15
 LONG_TERM_MEMORY_TIME_DECAY_DAYS=180
 
-# 短期记忆持久化；prompt 仍只读取最近 30 条
-SHORT_TERM_MEMORY_MAX_MESSAGES=300
+# 短期记忆持久化；prompt 默认读取最近 100 条
+SHORT_TERM_MEMORY_MAX_MESSAGES=1000
+SHORT_TERM_MEMORY_PROMPT_MESSAGES=100
 SHORT_TERM_MEMORY_PATH=.mem0/short-term-memory.jsonl
 
 # 图片理解；修改后重启生效，false 会同时关闭聊天和 planner 的图片输入
@@ -145,7 +146,7 @@ OneBot v11 连接端需要连接到 NoneBot 的监听地址。具体连接方式
 
 ### 普通聊天
 
-消息解析保留被 @ 成员的 QQ 号、@全体成员标记及引用关系；语音、视频、文件、表情、卡片和合并转发会标记“内容未读取”，不会假装已识别正文。引用优先使用事件已有信息，其次按消息 ID 查询本地短期记忆，不受 prompt 最近30条窗口限制；未保存的引用原文会明确标记缺失。生产入口替换 OneBot 默认引用预处理，避免适配器隐式调用 `get_msg`。
+消息解析保留被 @ 成员的 QQ 号、@全体成员标记及引用关系；语音、视频、文件、表情、卡片和合并转发会标记“内容未读取”，不会假装已识别正文。引用优先使用事件已有信息，其次按消息 ID 查询本地短期记忆，不受 prompt 最近100条窗口限制；未保存的引用原文会明确标记缺失。生产入口替换 OneBot 默认引用预处理，避免适配器隐式调用 `get_msg`。
 
 回复按空行分段发送，段间等待1秒。每段发送成功后分别记录内容和消息 ID，方便准确引用；中途发送失败仍保留已发送段落，只有完整回复发送成功才投递一次长期记忆任务。卫戍召集工具实际发送的 @ 消息同样记录到短期记忆和原始归档，但不会单独触发长期记忆提取。
 
@@ -263,10 +264,10 @@ http://127.0.0.1:8080/api/llm-traces
 短期记忆：
 
 - 存在内存里，并默认持久化到 `.mem0/short-term-memory.jsonl`。
-- 默认每个会话在磁盘和内存里保留最近 300 条。
-- prompt 默认读取最近 30 条。
+- 默认每个会话在磁盘和内存里保留最近 1000 条。
+- prompt 默认读取最近 100 条。
 - 重启后会从本地文件恢复最近的短期历史。
-- 可通过 `SHORT_TERM_MEMORY_MAX_MESSAGES` 和 `SHORT_TERM_MEMORY_PATH` 调整保留上限和路径。
+- 可通过 `SHORT_TERM_MEMORY_MAX_MESSAGES` 和 `SHORT_TERM_MEMORY_PATH` 调整保留上限和路径，通过 `SHORT_TERM_MEMORY_PROMPT_MESSAGES` 调整每轮读取条数；重启生效。
 
 原始对话语义归档：
 

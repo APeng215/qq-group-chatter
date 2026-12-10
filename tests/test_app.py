@@ -128,8 +128,13 @@ def test_default_application_wires_persistent_short_term_memory(monkeypatch):
     application = create_default_application()
     short_term = application.orchestrator._short_term_memory
 
-    assert short_term._max_messages_per_conversation == 300
+    assert short_term._max_messages_per_conversation == 1000
     assert short_term._path == path
+    assert application.orchestrator._short_term_limit == 100
+    monkeypatch.setenv("SHORT_TERM_MEMORY_PROMPT_MESSAGES", "150")
+    configured = create_default_application()
+    assert configured.orchestrator._short_term_limit == 150
+    assert configured.orchestrator._short_term_memory._max_messages_per_conversation == 1000
 
 
 def test_default_application_wires_conversation_archive(monkeypatch):

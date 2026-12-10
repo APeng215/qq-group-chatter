@@ -44,7 +44,7 @@
 
 ## 记忆边界
 
-- 短期记忆：`qq_group_chatter/services/short_term_memory.py`，按 `conversation_id` 保存最近消息；默认每会话在内存和 `.mem0/short-term-memory.jsonl` 持久化文件里保留 300 条，prompt 默认只读最近 30 条。
+- 短期记忆：`qq_group_chatter/services/short_term_memory.py`，按 `conversation_id` 保存最近消息；默认每会话在内存和 `.mem0/short-term-memory.jsonl` 持久化文件里保留 1000 条，prompt 默认读取最近 100 条，可通过 `SHORT_TERM_MEMORY_PROMPT_MESSAGES` 调整。
 - 短期主键：
   - 群聊：`qq_group:{group_id}`
   - 私聊：`qq_private:{user_id}`

@@ -257,8 +257,9 @@ def create_default_orchestrator(
         else create_deepseek_chat_llm(trace_store=llm_trace_store)
     )
     return ChatOrchestrator(
+        short_term_limit=_read_int("SHORT_TERM_MEMORY_PROMPT_MESSAGES", 100),
         short_term_memory=ShortTermMemoryService(
-            max_messages_per_conversation=_read_int("SHORT_TERM_MEMORY_MAX_MESSAGES", 300)
+            max_messages_per_conversation=_read_int("SHORT_TERM_MEMORY_MAX_MESSAGES", 1000)
         ),
         long_term_memory=create_default_long_term_memory_service(
             mem0_client=mem0_client,
@@ -304,6 +305,7 @@ def create_default_application(
     )
     image_service = create_default_image_service()
     orchestrator = ChatOrchestrator(
+        short_term_limit=_read_int("SHORT_TERM_MEMORY_PROMPT_MESSAGES", 100),
         short_term_memory=create_default_short_term_memory_service(),
         long_term_memory=long_term_memory,
         conversation_archive=conversation_archive,
@@ -338,7 +340,7 @@ def create_default_image_service() -> ImageUnderstandingService:
 
 def create_default_short_term_memory_service() -> ShortTermMemoryService:
     return ShortTermMemoryService(
-        max_messages_per_conversation=_read_int("SHORT_TERM_MEMORY_MAX_MESSAGES", 300),
+        max_messages_per_conversation=_read_int("SHORT_TERM_MEMORY_MAX_MESSAGES", 1000),
         path=os.getenv("SHORT_TERM_MEMORY_PATH")
         or _read_dotenv_key("SHORT_TERM_MEMORY_PATH")
         or ".mem0/short-term-memory.jsonl",

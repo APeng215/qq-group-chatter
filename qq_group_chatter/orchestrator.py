@@ -99,7 +99,7 @@ class ChatOrchestrator:
         chat_agent: ReplyAgent,
         conversation_archive: ConversationArchive | None = None,
         web_search: WebSearch | None = None,
-        short_term_limit: int = 30,
+        short_term_limit: int = 100,
         image_service=None,
     ):
         self._short_term_memory = short_term_memory
@@ -107,6 +107,8 @@ class ChatOrchestrator:
         self._conversation_archive = conversation_archive
         self._chat_agent = chat_agent
         self._web_search = web_search
+        if short_term_limit <= 0:
+            raise ValueError("short_term_limit must be positive")
         self._short_term_limit = short_term_limit
         self._image_service = image_service
 

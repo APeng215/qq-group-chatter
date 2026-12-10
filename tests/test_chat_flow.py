@@ -436,10 +436,10 @@ async def test_sent_assistant_reply_can_be_resolved_by_qq_quote():
     assert "短期上下文中未找到" not in quote
 
 
-async def test_orchestrator_reads_thirty_short_term_messages_by_default():
+async def test_orchestrator_reads_one_hundred_short_term_messages_by_default():
     class LimitRecordingShortTermMemory(ShortTermMemoryService):
         def __init__(self):
-            super().__init__(max_messages_per_conversation=30)
+            super().__init__()
             self.requested_limits = []
 
         async def get_recent(self, conversation_id: str, limit: int = 20):
@@ -464,11 +464,11 @@ async def test_orchestrator_reads_thirty_short_term_messages_by_default():
 
     await orchestrator.handle_message(context=context, user_message="你好")
 
-    assert short_term.requested_limits == [30]
+    assert short_term.requested_limits == [100]
 
 
-async def test_orchestrator_passes_only_thirty_messages_when_memory_stores_more():
-    short_term = ShortTermMemoryService(max_messages_per_conversation=300)
+async def test_orchestrator_passes_only_one_hundred_messages_when_memory_stores_more():
+    short_term = ShortTermMemoryService()
     long_term = FakeLongTermMemory()
     responder = FakeResponder()
     orchestrator = ChatOrchestrator(
@@ -483,7 +483,7 @@ async def test_orchestrator_passes_only_thirty_messages_when_memory_stores_more(
         nickname="阿咳",
         timestamp=123.0,
     )
-    for index in range(35):
+    for index in range(105):
         await short_term.add_message(
             ChatMessage(
                 conversation_id=context.conversation_id,
@@ -499,7 +499,7 @@ async def test_orchestrator_passes_only_thirty_messages_when_memory_stores_more(
     await orchestrator.handle_message(context=context, user_message="最新消息")
 
     contents = [item.content for item in responder.calls[0]["short_term_messages"]]
-    assert len(contents) == 30
+    assert len(contents) == 100
     assert contents[0] == "历史-6"
     assert contents[-1] == "最新消息"
 

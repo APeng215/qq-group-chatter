@@ -12,7 +12,7 @@ from qq_group_chatter.models import ChatMessage, ImageAttachment, QuotedMessage
 class ShortTermMemoryService:
     def __init__(
         self,
-        max_messages_per_conversation: int = 300,
+        max_messages_per_conversation: int = 1000,
         path: str | Path | None = None,
     ):
         self._max_messages_per_conversation = max(1, int(max_messages_per_conversation))
