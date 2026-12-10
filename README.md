@@ -187,7 +187,8 @@ NapCat 推送的图片消息会携带图片信息。机器人只使用事件中�
 `WEB_SEARCH_ENABLED=false` 同时禁用搜索和抓取工具。搜索正文默认每条 8000 字符，Fetch 默认 20000 字符。
 
 群聊消息文字任意位置包含“神奈”都会触发，例如“神奈在吗”“我觉得神奈很可爱”“你怎么看，神奈”。
-设置 `CHAT_KEYWORD_TRIGGER_ENABLED=false` 关闭关键词唤醒，@、引用机器人消息和私聊仍有效。配置修改后重启。
+群聊文字包含“卫戍集结”也会独立触发，无需叫神奈或 @，例如“卫戍集结！！”。直接发出口令会按当前群名单召集队友，否定或讨论口令不代表要求实际召集。
+设置 `CHAT_KEYWORD_TRIGGER_ENABLED=false` 关闭“神奈”关键词唤醒；“卫戍集结”、@、引用机器人消息和私聊仍有效。配置修改后重启。
 
 工具配置：首次部署复制 `tools.example.json` 为本地 `tools.json`，或通过 `AGENT_TOOLS_CONFIG` 指定路径。
 Python 的 `module:factory` 返回 `AgentTool` 或列表；每个工具提供名称、说明、JSON 参数 schema 和异步 execute 函数。

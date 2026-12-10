@@ -27,6 +27,19 @@ def event(**kwargs):
     return SimpleNamespace(**defaults)
 
 
+@pytest.mark.parametrize("text", ["卫戍集结", "卫戍集结！！", "卫戍集结!!", "今晚卫戍集结！"])
+@pytest.mark.parametrize("keyword_enabled", [True, False])
+def test_weishu_trigger_without_bot_name_or_mention(monkeypatch, text, keyword_enabled):
+    monkeypatch.setattr("qq_group_chatter.plugins.chat.CHAT_KEYWORD_TRIGGER_ENABLED", keyword_enabled)
+    source = event(to_me=False, message=[{"type": "text", "data": {"text": text}}])
+    assert should_reply_to_message(source)
+
+
+def test_weishu_trigger_does_not_match_nontext_segments():
+    source = event(to_me=False, message=[{"type": "json", "data": {"data": "卫戍集结"}}])
+    assert not should_reply_to_message(source)
+
+
 def test_should_ignore_bot_own_message():
     assert should_record_message(event(user_id=654321, self_id=654321), "hello") is False
 
