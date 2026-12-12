@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import http.client
 import ipaddress
+import re
 import socket
 import time
 import weakref
@@ -223,6 +224,12 @@ class ImageUnderstandingService:
         quoted = [m for m in messages if m.message_id != context.message_id
                   and m.message_id == context.reply_to_message_id]
         history = [m for m in reversed(messages) if m not in current and m not in quoted]
+        # Attachment placeholders are not a request to revisit older images.
+        current_text = " ".join(m.content for m in current).replace("[图片]", "")
+        include_history = bool(re.search(
+            r"图片|截图|照片|相片|表情包|梗图|画面|这张|那张|这幅|那幅|看图|图里|图中|图上|上图|发的图|刚才的图|刚刚的图|前面的图|上一张",
+            current_text,
+        ))
         selected: dict[str, int] = {}
         for message in [*current, *quoted, *history]:
             for attachment in message.attachments:
@@ -239,6 +246,8 @@ class ImageUnderstandingService:
                     entry["status"] = "disabled"
                 elif resource_id in selected:
                     entry.update(status="sent_duplicate", input_index=selected[resource_id])
+                elif message in history and not include_history:
+                    entry["status"] = "not_selected"
                 elif attachment.status == "ready" and resource_id:
                     if len(snapshot.images) >= self.max_images:
                         entry["status"] = "request_limit"

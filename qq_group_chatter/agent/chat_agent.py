@@ -156,7 +156,8 @@ class ChatAgent:
         if hasattr(self._llm, "ainvoke_messages"):
             from qq_group_chatter.agent.tool_loop import run_tools
             return ChatReplyDecision(await run_tools(self._llm, self.tools, self.limits,
-                prompt=prompt, system_prompt=CHAT_AGENT_SYSTEM_PROMPT, context=context,
+                prompt=prompt, system_prompt=CHAT_AGENT_SYSTEM_PROMPT,
+                context=replace(context, weather_request=user_message),
                 image_snapshot=image_snapshot, on_search_start=on_search_start))
         for attempt in range(3):
             with observe_duration(

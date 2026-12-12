@@ -105,12 +105,46 @@ async def test_snapshot_priority_deduplication_and_limits():
     service = ImageUnderstandingService(path=workdir(), downloader=download, max_images=4)
     images = await prepared(service, 8)
     messages = [message("quoted", [images[2]]), message("older", [images[3]]),
-                message("newer", [images[4], images[0]]), message("current", images[:2])]
+                message("newer", [images[4], images[0]]),
+                replace(message("current", images[:2]), content="对比刚才的图片 [图片] [图片]")]
     snapshot = service.snapshot(messages, context(reply_to="quoted"))
     assert [i.resource_id for i in snapshot.images] == [images[i].resource_id for i in [0, 1, 2, 4]]
     assert snapshot.attachments[-1]["status"] == "request_limit"
     assert any(a["status"] == "sent_duplicate" for a in snapshot.attachments)
     assert [a["is_current"] for a in snapshot.attachments[:2]] == [True, True]
+
+
+@pytest.mark.parametrize("text", ["卫戍集结！！", "今天吃什么", "图书馆几点开", "[图片]"])
+async def test_unrelated_history_does_not_enter_image_request(text):
+    service = ImageUnderstandingService(path=workdir(), downloader=download, max_images=4)
+    images = await prepared(service, 3)
+    history = [message("old", images[:1]), message("quoted", images[1:2]),
+               replace(message("current", images[2:] if text == "[图片]" else []), content=text)]
+    snapshot = service.snapshot(history, context(reply_to="quoted"))
+    expected = [images[2].resource_id, images[1].resource_id] if text == "[图片]" else [images[1].resource_id]
+    assert [i.resource_id for i in snapshot.images] == expected
+    assert snapshot.render_content("[图片]", "old") == "[历史图片]"
+    assert next(a for a in snapshot.attachments if a["message_id"] == "old")["status"] == "not_selected"
+    assert history[0].attachments[0].status == "ready"
+
+
+@pytest.mark.parametrize("text", ["刚才的截图怎么回事", "这张是什么", "照片里是谁", "帮我看看图里的字"])
+async def test_explicit_image_followup_can_reuse_cached_history(text):
+    service = ImageUnderstandingService(path=workdir(), downloader=download)
+    images = await prepared(service)
+    history = [message("old", images), replace(message("current", []), content=text)]
+    snapshot = service.snapshot(history, context())
+    assert [i.resource_id for i in snapshot.images] == [images[0].resource_id]
+    assert snapshot.attachments[0]["is_current"] is False
+
+
+async def test_text_only_chat_has_no_image_blocks_from_history():
+    service = ImageUnderstandingService(path=workdir(), downloader=download)
+    images = await prepared(service)
+    history = [message("old", images), replace(message("current", []), content="今天吃什么")]
+    snapshot = service.snapshot(history, context())
+    assert not snapshot.images
+    assert snapshot.render_content("[图片]", "old") == "[历史图片]"
 
 
 async def test_disable_skips_download_and_all_historical_images():

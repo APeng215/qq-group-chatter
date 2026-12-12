@@ -62,6 +62,8 @@ class ImageSnapshot:
             index = entry.get("input_index")
             if self.enabled and status in {"sent", "sent_duplicate"} and isinstance(index, int) and 1 <= index <= min(len(self.images), self.max_images):
                 labels.append(f"[图{index}]")
+            elif status == "not_selected":
+                labels.append("[历史图片]")
             else:
                 reason = {"disabled": "功能关闭", "request_limit": "超限", "message_limit": "超限",
                           "unavailable": "缓存不可用", "missing_url": "缺少下载地址",
@@ -113,6 +115,7 @@ class ConversationContext:
     round_id: str | None = None
     mentioned_user_ids: list[str] = field(default_factory=list)
     quoted_message: QuotedMessage | None = None
+    weather_request: str = field(default="", repr=False, compare=False)
 
 
 @dataclass(frozen=True)

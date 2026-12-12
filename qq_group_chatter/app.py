@@ -7,6 +7,7 @@ from qq_group_chatter.agent.tools import ToolRegistry, setting
 from qq_group_chatter.services.deepseek_search import DeepSeekSearchClient
 from qq_group_chatter.services.group_tools import GroupTools
 from qq_group_chatter.services.team_tools import TeamTools
+from qq_group_chatter.services.weather import Weather
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,7 @@ class ChatBotApplication:
     llm_trace_store: LLMTraceStore | None = None
     image_service: ImageUnderstandingService | None = None
     tools: ToolRegistry | None = None
+    weather: Weather | None = None
 
     async def start(self) -> None:
         if self.tools is not None:
@@ -70,9 +72,13 @@ class ChatBotApplication:
             await self.conversation_archive.start()
         if self.image_service is not None:
             await self.image_service.start(self.orchestrator.referenced_image_ids)
+        if self.weather is not None:
+            await self.weather.start()
 
     async def stop(self) -> None:
         try:
+            if self.weather is not None:
+                await self.weather.stop()
             if self.conversation_archive is not None:
                 await self.conversation_archive.stop()
             await self.long_term_memory.stop()
@@ -315,7 +321,10 @@ def create_default_application(
     )
     for tool in TeamTools(record_sent_message=orchestrator.record_sent_message).tools():
         tools.register(tool)
+    weather = Weather(record_sent_message=orchestrator.record_sent_message)
+    tools.register(weather.tool())
     return ChatBotApplication(
+        weather=weather,
         orchestrator=orchestrator,
         long_term_memory=long_term_memory,
         conversation_archive=conversation_archive,
