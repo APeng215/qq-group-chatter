@@ -26,7 +26,9 @@ class GroupKeywords:
 
     def tool(self):
         return AgentTool("group_keywords",
-            "查看或修改本群的聊天唤醒关键词，所有群成员可用。list 查看，add 追加，remove 删除，set 替换全部，reset 恢复默认神奈。"
+            "管理本群里喊你时你会回应的称呼、暗号或触发词，所有群成员可用。按语义理解约定，无固定句式。"
+            "list 查看，add 增加叫法或约定听到某句话也回应，remove 不再回应指定叫法，set 仅限明确要求替换全部，reset 恢复默认神奈。"
+            "提取实际要听的词，不含引号和外围语句。清空时先 list 再 remove 全部。根据结果自然接话，开关关闭时不能承诺会回应。"
             "keywords 为字面词列表，群消息文字任意位置命中即触发。仅在本轮明确要求时修改，不要从聊天内容自动添加。"
             "不改变名字、@、引用或卫戍集结。删除所有词后可用@恢复。",
             {"type": "object", "properties": {
