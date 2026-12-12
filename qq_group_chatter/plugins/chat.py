@@ -4,9 +4,7 @@ import asyncio
 import re
 from dataclasses import replace
 from time import time
-from qq_group_chatter.agent.tools import setting
-
-CHAT_KEYWORD_TRIGGER_ENABLED = setting("CHAT_KEYWORD_TRIGGER_ENABLED", "true").lower() not in {"0", "false", "off", "no"}
+from qq_group_chatter.services.group_keywords import KEYWORD_ENABLED as CHAT_KEYWORD_TRIGGER_ENABLED, group_keywords
 from qq_group_chatter.models import PendingAssistantReply, ImageAttachment, QuotedMessage
 from qq_group_chatter.observability import record_error
 from qq_group_chatter.orchestrator import ChatOrchestrator
@@ -190,11 +188,16 @@ def _is_addressed_to_bot(event) -> bool:
         original_text = "".join(parts).lstrip()
     if "卫戍集结" in original_text:
         return True
-    keyword = "神奈" in original_text
+    try:
+        words = group_keywords.words(getattr(event, "self_id", None), getattr(event, "group_id", None))
+    except (OSError, ValueError) as exc:
+        record_error("group_keywords_read", exc)
+        words = []
+    keyword = any(word in original_text for word in words)
     if keyword and CHAT_KEYWORD_TRIGGER_ENABLED:
         return True
     if bool(getattr(event, "to_me", False)):
-        if not keyword or CHAT_KEYWORD_TRIGGER_ENABLED:
+        if not keyword and "神奈" not in original_text:
             return True
         # Nickname preprocessing also sets to_me. Recover actual mentions
         # from the original event and actual replies from normalized reply.

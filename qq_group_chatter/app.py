@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from qq_group_chatter.agent.tools import ToolRegistry, setting
 from qq_group_chatter.services.deepseek_search import DeepSeekSearchClient
 from qq_group_chatter.services.group_tools import GroupTools
+from qq_group_chatter.services.group_keywords import group_keywords
 from qq_group_chatter.services.team_tools import TeamTools
 from qq_group_chatter.services.weather import Weather
 from pathlib import Path
@@ -291,6 +292,7 @@ def create_default_application(
     )
     web_search = None
     tools = ToolRegistry()
+    tools.register(group_keywords.tool())
     for tool in GroupTools().tools():
         tools.register(tool)
     if _read_bool("WEB_SEARCH_ENABLED", True):

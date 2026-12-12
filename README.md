@@ -193,9 +193,9 @@ NapCat 推送的图片消息会携带图片信息。机器人只使用事件中�
 搜索使用 DeepSeek 官方 Search/Fetch API，复用 `DEEPSEEK_API_KEY`，不再需要 Tavily 密钥。
 `WEB_SEARCH_ENABLED=false` 同时禁用搜索和抓取工具。搜索正文默认每条 8000 字符，Fetch 默认 20000 字符。
 
-群聊消息文字任意位置包含“神奈”都会触发，例如“神奈在吗”“我觉得神奈很可爱”“你怎么看，神奈”。
+群聊默认在文字任意位置包含“神奈”时触发。所有群成员都可以说“神奈，添加触发词小奈和奈奈”“神奈，查看触发词”“神奈，删除触发词小奈”“神奈，把触发词换成奈奈”或“奈奈，恢复默认触发词”。按字面匹配，区分大小写。每个机器人、每个群独立，修改立即生效并持久化到 `.mem0/group-keywords.json`。删完后仍可 @ 机器人恢复。
 群聊文字包含“卫戍集结”也会独立触发，无需叫神奈或 @，例如“卫戍集结！！”。直接发出口令会按当前群名单召集队友，否定或讨论口令不代表要求实际召集。
-设置 `CHAT_KEYWORD_TRIGGER_ENABLED=false` 关闭“神奈”关键词唤醒；“卫戍集结”、@、引用机器人消息和私聊仍有效。配置修改后重启。
+设置 `CHAT_KEYWORD_TRIGGER_ENABLED=false` 关闭所有普通关键词唤醒；“卫戍集结”、@、引用机器人消息和私聊仍有效。环境变量修改后重启。
 
 工具配置：首次部署复制 `tools.example.json` 为本地 `tools.json`，或通过 `AGENT_TOOLS_CONFIG` 指定路径。
 Python 的 `module:factory` 返回 `AgentTool` 或列表；每个工具提供名称、说明、JSON 参数 schema 和异步 execute 函数。

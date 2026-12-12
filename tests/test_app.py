@@ -100,6 +100,7 @@ def test_default_application_registers_deepseek_search_tools(monkeypatch):
     assert {"group_info", "group_search_members", "group_member_info", "group_notices",
             "group_honors", "group_essences"} <= set(application.tools.tools)
     assert {"weishu_roster", "weishu_summon"} <= set(application.tools.tools)
+    assert "group_keywords" in application.tools.tools
     assert application.orchestrator._chat_agent.tools is application.tools
 
 

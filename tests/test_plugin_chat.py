@@ -553,3 +553,38 @@ async def test_search_phrase_goes_through_regular_chat():
         "我查一下再回你。",
         "搜索最终答案",
     ]
+
+
+async def test_custom_keywords_live_group_scope_and_restart(tmp_path, monkeypatch):
+    from qq_group_chatter.plugins import chat
+    from qq_group_chatter.services.group_keywords import GroupKeywords
+
+    path = tmp_path / "keywords.json"
+    store = GroupKeywords(path)
+    monkeypatch.setattr(chat, "group_keywords", store)
+    monkeypatch.setattr(chat, "CHAT_KEYWORD_TRIGGER_ENABLED", True)
+    context = build_group_conversation_context(group_id=1, bot_user_id=654321, user_id=123,
+        nickname="member", message_id=1, timestamp=1)
+
+    def matches(text, group=1, **kwargs):
+        return should_reply_to_message(event(group_id=group,
+            message=[{"type": "text", "data": {"text": text}}], **kwargs))
+
+    update = store.tool().execute
+    assert matches("神奈") and not matches("小奈")
+    await update(context=context, action="add", keywords=["小奈", " 小奈 ", "奈奈"])
+    assert matches("请问小奈在吗") and not matches("小奈", group=2)
+    assert store.words(654321, 1) == ["神奈", "小奈", "奈奈"]
+    assert store.words(111, 1) == ["神奈"]
+    await update(context=replace(context, user_id="456"), action="set", keywords=["奈奈"])
+    assert not matches("神奈，在吗", to_me=True)
+    assert matches("奈奈")
+    assert GroupKeywords(path).words(654321, 1) == ["奈奈"]
+    assert "error" in await update(context=context, action="add", keywords=[" "])
+    assert "error" in await update(context=replace(context, conversation_type="private"), action="reset")
+    await update(context=context, action="remove", keywords=["奈奈"])
+    assert not matches("奈奈") and not matches("神奈")
+    assert matches("卫戍集结")
+    assert matches("神奈", original_message=[{"type": "at", "data": {"qq": "654321"}}])
+    await update(context=context, action="reset")
+    assert matches("神奈")
