@@ -8,7 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from qq_group_chatter.observability import sanitize_log_text
+from qq_group_chatter.observability import sanitize_log_text, record_error
+from qq_group_chatter.token_usage import TokenLedger, feature
 
 
 @dataclass
@@ -22,6 +23,7 @@ class LLMTraceStore:
         self.max_records = max(1, int(max_records))
         self.enabled = enabled
         self._lock = threading.Lock()
+        self.ledger = TokenLedger(self.path)
 
     @classmethod
     def disabled(cls) -> "LLMTraceStore":
@@ -158,6 +160,8 @@ class LLMTraceStore:
             errors: list[str] = ["LLM trace store is disabled."]
         else:
             traces, errors = self._read_traces()
+            for trace in traces:
+                trace["token_feature"] = feature(trace)
         return {
             "generated_at": _now_iso(),
             "summary": _summary(traces),
@@ -179,10 +183,24 @@ class LLMTraceStore:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as file:
                 file.write(json.dumps(event, ensure_ascii=False, default=str) + "\n")
-            self._compact_locked()
+            self._compact_locked(event)
 
-    def _compact_locked(self) -> None:
+    def token_snapshot(self):
+        with self._lock:
+            if not self.enabled:
+                return {"disabled": True, "rows": []}
+            if not self.ledger.loaded:
+                self.ledger.record(self._read_traces_unlocked()[0])
+            return self.ledger.snapshot()
+
+    def _compact_locked(self, event) -> None:
         traces, _ = self._read_traces_unlocked()
+        if not self.ledger.loaded or event["event"] in ("success", "error"):
+            try:
+                self.ledger.record(traces, event["trace_id"])
+            except Exception as exc:
+                record_error("token_usage", exc)
+                self.ledger.loaded = False
         traces = traces[: self.max_records]
         compact_events = [_trace_to_event(trace) for trace in reversed(traces)]
         self.path.write_text(

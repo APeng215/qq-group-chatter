@@ -9,6 +9,7 @@ from typing import Any
 from qq_group_chatter.models import (
     ChatMessage,
     ImageSnapshot,
+    StickerReply,
     ConversationArchiveRecord,
     ConversationContext,
     ErrorNoticeContext,
@@ -52,6 +53,7 @@ ERROR_NOTICE_PROMPT_TEMPLATE = load_prompt("memory_error_notice.txt")
 @dataclass(frozen=True)
 class ChatReplyDecision:
     content: str
+    sticker: StickerReply | None = None
 
 
 @dataclass(frozen=True)
@@ -155,10 +157,13 @@ class ChatAgent:
             return ChatReplyDecision(content="\u6211\u73b0\u5728\u8fd8\u6ca1\u6709\u914d\u7f6e\u804a\u5929\u6a21\u578b\u3002")
         if hasattr(self._llm, "ainvoke_messages"):
             from qq_group_chatter.agent.tool_loop import run_tools
-            return ChatReplyDecision(await run_tools(self._llm, self.tools, self.limits,
+            result = await run_tools(self._llm, self.tools, self.limits,
                 prompt=prompt, system_prompt=CHAT_AGENT_SYSTEM_PROMPT,
                 context=context,
-                image_snapshot=image_snapshot, on_search_start=on_search_start))
+                image_snapshot=image_snapshot, on_search_start=on_search_start)
+            if isinstance(result, StickerReply):
+                return ChatReplyDecision(result.caption, result)
+            return ChatReplyDecision(result)
         for attempt in range(3):
             with observe_duration(
                 metric=LLM_LATENCY_SECONDS,

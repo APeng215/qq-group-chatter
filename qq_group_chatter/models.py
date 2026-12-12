@@ -34,6 +34,7 @@ class ImageAttachment:
     media_type: str | None = None
     size_bytes: int = 0
     duration_ms: float = 0
+    is_sticker: bool = False
 
 
 @dataclass(frozen=True)
@@ -252,6 +253,13 @@ class LongTermMemoryIngestionJob:
 
 
 @dataclass(frozen=True)
+class StickerReply:
+    caption: str
+    fallback: str
+    data: bytes = field(repr=False)
+
+
+@dataclass(frozen=True)
 class PendingAssistantReply:
     context: ConversationContext
     content: str
@@ -262,6 +270,7 @@ class PendingAssistantReply:
     long_term_memory: LongTermMemoryBundle | None = None
     memory_warning: ErrorNoticeContext | None = None
     image_snapshot: ImageSnapshot | None = None
+    sticker: StickerReply | None = None
 
 
 def build_group_conversation_context(

@@ -12,7 +12,7 @@ def test_prompt_snapshot_exposes_loaded_templates_separately_from_disk():
     assert '{chat_context_rules}' not in snapshot['groups'][0]['system']
     assert '{chat_context_rules}' in snapshot['source']['chat_agent_system.txt']
     assert '{user_message}' in snapshot['groups'][0]['user']
-    assert len(snapshot['source']) == 11
+    assert {"sticker_learn.txt", "sticker_choose.txt"} <= snapshot["source"].keys()
     assert not snapshot['errors']
 
 

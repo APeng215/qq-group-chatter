@@ -56,6 +56,9 @@ def setup_memory_dashboard(driver: Any, application: Any) -> None:
             handle_func=lambda request: memory_dashboard_api(application),
         )
     )
+    driver.setup_http_server(HTTPServerSetup(
+        path=URL("/api/token-usage"), method="GET", name="qq_group_chatter_token_usage",
+        handle_func=lambda request: token_usage_api(application)))
     driver.setup_http_server(
         HTTPServerSetup(
             path=URL("/api/llm-traces"),
@@ -159,6 +162,15 @@ async def memory_dashboard_api(application: Any) -> dict[str, Any]:
         headers={"content-type": "application/json; charset=utf-8"},
         content=json.dumps(snapshot, ensure_ascii=False),
     )
+
+
+async def token_usage_api(application: Any) -> Any:
+    from nonebot.drivers import Response
+
+    store = getattr(application, "llm_trace_store", None)
+    snapshot = await asyncio.to_thread(store.token_snapshot) if store else {"disabled": True, "rows": []}
+    return Response(200, headers={"content-type": "application/json; charset=utf-8", "cache-control": "no-store"},
+                    content=json.dumps(snapshot, ensure_ascii=False))
 
 
 async def llm_traces_api(application: Any) -> Any:

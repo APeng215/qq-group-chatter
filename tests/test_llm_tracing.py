@@ -241,3 +241,26 @@ def test_trace_store_records_final_reply_metadata():
     assert trace["parsed_action"] == "fallback"
     assert trace["final_reply"] == "我刚刚没能整理好回复，稍后再试。"
     assert trace["fallback_reason"] == "invalid_chat_decision"
+
+
+def test_token_ledger_retains_features_across_rotation_without_double_counting(tmp_path):
+    path = tmp_path / "calls.jsonl"
+    store = LLMTraceStore(path, max_records=1)
+    def add(component, op, usage, calls=None):
+        tid = store.record_start(component=component, operation=op, model="m", thinking="enabled",
+            temperature=0.7, response_format=None, messages=[])
+        store.record_success(trace_id=tid, response_text="ok", duration_ms=1, usage=usage,
+            raw_response={"choices":[{"message":{"tool_calls":calls}}]})
+    add("stickers", "learn", {"prompt_tokens":8, "completion_tokens":2,
+        "completion_tokens_details":{"reasoning_tokens":1}, "prompt_cache_hit_tokens":5})
+    add("chat_agent","agent_step",{"total_tokens":33},
+        [{"function":{"name":n}} for n in ["web_search","web_fetch","web_fetch"]])
+    add("memory_planner","plan_memory",None)
+    for ledger in (store, LLMTraceStore(path)):
+        data = {r["feature"]:r for r in ledger.token_snapshot()["rows"]}
+        assert data["表情学习"]["total"] == 10
+        assert data["表情学习"]["cached"] == 5
+        assert data["表情学习"]["reasoning"] == 1
+        assert data["长期记忆规划"]["missing"] == 1
+        assert data["网页阅读 + 联网搜索"]["total"] == 33
+        assert sum(r["calls"] for r in data.values()) == 3

@@ -266,6 +266,7 @@ def _image_attachments_from_event(event) -> list[ImageAttachment]:
                 position=len(attachments) + 1,
                 source_url=_optional_event_text(_segment_value(data, "url")),
                 file=_optional_event_text(_segment_value(data, "file")),
+                is_sticker=str(_segment_value(data, "sub_type")) == "1",
             ))
     return attachments
 
@@ -310,13 +311,31 @@ async def _send_reply_and_record(
     # Record the complete reply once, only after all paragraphs were sent.
     send_result = None
     try:
-        for index, paragraph in enumerate(paragraphs or [reply.content]):
+        for index, paragraph in enumerate(paragraphs):
             if index:
                 await asyncio.sleep(1)
             send_result = await bot.send(event, paragraph)
             if hasattr(orchestrator, "record_sent_message"):
                 await orchestrator.record_sent_message(context=reply.context, content=paragraph,
                     message_id=_optional_event_text(_segment_value(send_result, "message_id")))
+        if reply.sticker:
+            from nonebot.adapters.onebot.v11 import MessageSegment
+            if paragraphs:
+                await asyncio.sleep(1)
+            image = MessageSegment.image(reply.sticker.data)
+            image.data["sub_type"] = 1
+            try:
+                send_result = await bot.send(event, image)
+                sent_text = "[表情包]"
+            except Exception as exc:
+                record_error("sticker_send", exc)
+                sent_text = "" if paragraphs else reply.sticker.fallback
+                if sent_text:
+                    send_result = await bot.send(event, sent_text)
+            if sent_text:
+                await orchestrator.record_sent_message(context=reply.context, content=sent_text,
+                    message_id=_optional_event_text(_segment_value(send_result, "message_id")))
+            reply = replace(reply, sticker=None, content="\n".join(filter(None, [reply.content, sent_text])))
     except Exception as exc:
         record_error("send_reply", exc)
         raise

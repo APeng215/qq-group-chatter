@@ -90,7 +90,7 @@ export default function Console() {
           {key: 'reasoning', label: '思考', children: <pre className="prose">{call.reasoning_content ?? '未记录思考内容'}</pre>},
           {key: 'context', label: '请求上下文', children: <Messages trace={call}/>},
           {key: 'raw', label: '原始 response', children: <JsonPanel label="完整 API response（SDK 对象）" value={call.raw_response ?? {response_text: call.response_text}}/>},
-          {key: 'usage', label: '用量与参数', children: <JsonPanel value={{usage: call.usage, model: call.model, thinking: call.thinking, response_format: call.response_format, temperature: call.temperature, duration_ms: call.duration_ms}}/>},
+          {key: 'usage', label: '用量与参数', children: <JsonPanel value={{功能: call.token_feature, usage: call.usage, model: call.model, thinking: call.thinking, response_format: call.response_format, temperature: call.temperature, duration_ms: call.duration_ms}}/>},
         ]}/>
       </> : <Empty description="选择一轮调用查看详情"/>}</Card>
     </div></Spin>

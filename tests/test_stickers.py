@@ -1,0 +1,116 @@
+import asyncio
+import json
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from qq_group_chatter.agent.chat_agent import ChatAgent
+from qq_group_chatter.agent.deepseek_llm import ToolModelResponse
+from qq_group_chatter.agent.tools import ToolRegistry
+from qq_group_chatter.models import (ChatMessage, LongTermMemoryBundle, PendingAssistantReply,
+                                      StickerReply, build_group_conversation_context)
+from qq_group_chatter.plugins.chat import _image_attachments_from_event, _send_reply_and_record
+from qq_group_chatter.services.image_understanding import ImageUnderstandingService
+from qq_group_chatter.services.short_term_memory import ShortTermMemoryService
+from qq_group_chatter.services.stickers import Stickers
+
+PNG = b"\x89PNG\r\n\x1a\nexample"
+
+
+def ctx():
+    return build_group_conversation_context(group_id=1, bot_user_id=9, user_id=2,
+        message_id=1, timestamp=1, nickname="test")
+
+
+async def setup(tmp_path, tagged=True):
+    event = SimpleNamespace(message=[{"type":"image","data":{"url":"https://example.com/p",
+                                                             "sub_type": "1" if tagged else 0}}])
+    images = ImageUnderstandingService(path=tmp_path / "cache", downloader=AsyncMock(return_value=PNG))
+    attachments = await images.prepare(_image_attachments_from_event(event))
+    hist = ShortTermMemoryService()
+    msg = ChatMessage("qq_group:1","user","又歪了 [图片]","2","test","1",1,attachments)
+    await hist.add_message(msg)
+    llm = SimpleNamespace(ainvoke=AsyncMock(return_value='{"safe":true,"meaning":"小猫假哭，抽卡自嘲"}'))
+    library = Stickers(tmp_path / "test.db", images, hist, llm, SimpleNamespace(embed=Mock(return_value=[1,0])))
+    return library, msg
+
+
+async def test_only_tagged_auto_and_group_isolation(tmp_path):
+    lib, msg = await setup(tmp_path)
+    await lib.start()
+    try:
+        lib.observe(ctx(), msg)
+        await asyncio.wait_for(lib.queue.join(), 2)
+        lib.observe(ctx(), msg)
+        await asyncio.wait_for(lib.queue.join(), 2)
+        lib.llm.ainvoke.assert_awaited_once()
+        with lib.db() as db:
+            assert db.execute("SELECT seen FROM stickers").fetchall() == [(2,)]
+        for c in [ctx(),replace(ctx(), group_id="2"),replace(ctx(), bot_user_id="8")]:
+            assert await lib.react(context=c, intent="假哭", fallback="呜") == {"available":False}
+        lib.observe(replace(ctx(),conversation_type="private"), msg)
+        assert lib.queue.empty()
+    finally:
+        await lib.stop()
+
+
+async def test_manual_quote_and_reject_photo(tmp_path):
+    lib, msg = await setup(tmp_path, False)
+    lib.observe(ctx(), msg)
+    assert lib.queue.empty()
+    c = replace(ctx(), message_id="2", reply_to_message_id="1")
+    lib.llm.ainvoke.return_value = '{"safe":false}'
+    assert "error" in await lib.collect(context=c)
+    with lib.db() as db:
+        assert not db.execute("SELECT 1 FROM stickers").fetchall()
+    lib.llm.ainvoke.return_value = '{"safe":true,"meaning":"委屈"}'
+    assert (await lib.collect(context=c,hint="假哭"))["saved"]
+    assert "error" in await lib.collect(context=replace(c, reply_to_message_id=None))
+
+
+async def test_reaction_end_to_end_and_cooldown(tmp_path):
+    lib, msg = await setup(tmp_path)
+    await lib.collect(context=ctx())
+    with lib.db() as db:
+        db.execute("UPDATE stickers SET learned=0")
+    await lib.history.clear(ctx().conversation_id)
+    await lib.history.add_message(replace(msg, content="哈哈又歪了", attachments=[]))
+    lib.llm.ainvoke.return_value = '{"choice":0}'
+    assert await lib.react(context=ctx(), intent="假哭", fallback="呜") == {"available":False}
+    lib.llm.ainvoke.return_value = '{"choice":1}'
+    registry = ToolRegistry()
+    for tool in lib.tools():
+        registry.register(tool)
+    call = {"id":"a","type":"function","function":{"name":"sticker_react",
+            "arguments":json.dumps({"intent":"假哭","fallback":"呜"})}}
+    model = SimpleNamespace(ainvoke_messages=AsyncMock(return_value=ToolModelResponse("", [call], "", "tool_calls", None)))
+    decision = await ChatAgent(model, tools=registry).generate_reply(user_message="哈哈又歪了",context=ctx(),
+        short_term_messages=[],long_term_memory=LongTermMemoryBundle([],[]))
+    assert decision.content == "" and decision.sticker.data == PNG
+    assert await lib.react(context=ctx(),intent="假哭",fallback="呜") == {"available":False}
+    assert lib.llm.ainvoke.await_args.kwargs["image_snapshot"].images[0].data == PNG
+
+
+@pytest.mark.parametrize("caption,fail,expected", [
+    ("",False,["[表情包]"]), ("哈哈",False,["哈哈","[表情包]"]),
+    ("",True,["呜"]), ("哈哈",True,["哈哈"])])
+async def test_sticker_sending_and_memory(caption,fail,expected,monkeypatch):
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    sent = []
+    async def send(event, value):
+        if not isinstance(value,str):
+            assert value.type == "image" and value.data["sub_type"] == 1
+            if fail:
+                raise RuntimeError()
+            value = "[表情包]"
+        sent.append(value)
+        return {"message_id": len(sent)}
+    o = SimpleNamespace(record_assistant_reply=AsyncMock(return_value=None),record_sent_message=AsyncMock())
+    reply = PendingAssistantReply(ctx(),caption,1,sticker=StickerReply(caption,"呜",PNG))
+    await _send_reply_and_record(SimpleNamespace(send=send),None,reply,o)
+    assert sent == expected
+    assert [c.kwargs["content"] for c in o.record_sent_message.await_args_list] == expected
+    recorded = o.record_assistant_reply.await_args.args[0]
+    assert recorded.sticker is None and recorded.content == "\n".join(expected)

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from qq_group_chatter.agent.tools import ToolRegistry, setting
+from qq_group_chatter.models import StickerReply
 from qq_group_chatter.observability import LLM_LATENCY_SECONDS, observe_duration
 
 
@@ -32,7 +33,7 @@ class AgentLimits:
 
 
 async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt: str,
-                    system_prompt: str, context, image_snapshot=None, on_search_start=None) -> str:
+                    system_prompt: str, context, image_snapshot=None, on_search_start=None) -> str | StickerReply:
     messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}]
     cache: dict[str, str] = {}
     executions = 0
@@ -81,7 +82,9 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                         if not isinstance(arguments, dict):
                             raise ValueError("Arguments must be an object")
                         key = name + json.dumps(arguments, sort_keys=True, ensure_ascii=False)
-                        if bare_call and name == "group_keywords":
+                        if name == "sticker_react" and len(result.tool_calls) != 1:
+                            output = json.dumps({"error": "表情只能作为独立的最后一步"})
+                        elif bare_call and name == "group_keywords":
                             output = json.dumps({"error": "already_addressed", "message": "只是在喊你，直接应声即可。"}, ensure_ascii=False)
                         elif key in cache:
                             output = cache[key]
@@ -101,12 +104,22 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                                         pass
                             async with asyncio.timeout(limits.tool_timeout):
                                 value = await registry.call(name, arguments, context=context)
+                            if isinstance(value, StickerReply):
+                                record("reply", final_reply=value.caption + "[表情包]")
+                                return value
+                            if name == "sticker_react" and (value == {"available": False} or
+                                    value.get("message") == "Tool execution failed") and arguments.get("fallback"):
+                                record("reply", final_reply=arguments["fallback"])
+                                return arguments["fallback"]
                             output = json.dumps(value, ensure_ascii=False, default=str)
                             if name in registry.tools and registry.tools[name].cacheable:
                                 cache[key] = output
                     except (ValueError, TypeError):
                         output = json.dumps({"error": "invalid_arguments", "message": "Provide a JSON object matching the tool schema"})
                     except TimeoutError:
+                        if name == "sticker_react" and arguments.get("fallback"):
+                            record("reply", final_reply=arguments["fallback"], fallback_reason="sticker_timeout")
+                            return arguments["fallback"]
                         output = json.dumps({"error": "tool_timeout"})
                     messages.append({"role": "tool", "tool_call_id": call["id"], "content": output})
                     records.append({"tool_call_id": call["id"], "name": name,

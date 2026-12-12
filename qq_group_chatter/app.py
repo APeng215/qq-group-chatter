@@ -9,6 +9,7 @@ from qq_group_chatter.services.group_tools import GroupTools
 from qq_group_chatter.services.group_keywords import group_keywords
 from qq_group_chatter.services.team_tools import TeamTools
 from qq_group_chatter.services.weather import Weather
+from qq_group_chatter.services.stickers import Stickers
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,7 @@ class ChatBotApplication:
     image_service: ImageUnderstandingService | None = None
     tools: ToolRegistry | None = None
     weather: Weather | None = None
+    stickers: Stickers | None = None
 
     async def start(self) -> None:
         if self.tools is not None:
@@ -75,9 +77,13 @@ class ChatBotApplication:
             await self.image_service.start(self.orchestrator.referenced_image_ids)
         if self.weather is not None:
             await self.weather.start()
+        if self.stickers is not None:
+            await self.stickers.start()
 
     async def stop(self) -> None:
         try:
+            if self.stickers is not None:
+                await self.stickers.stop()
             if self.weather is not None:
                 await self.weather.stop()
             if self.conversation_archive is not None:
@@ -303,8 +309,9 @@ def create_default_application(
         for tool in search.tools():
             tools.register(tool)
     tools.load_config()
+    memory_client = mem0_client or create_default_mem0_client()
     long_term_memory = create_default_long_term_memory_service(
-        mem0_client=mem0_client,
+        mem0_client=memory_client,
         planner_llm=planner_llm,
         llm_trace_store=llm_trace_store,
     )
@@ -312,9 +319,18 @@ def create_default_application(
         mem0_client=conversation_archive_mem0_client or mem0_client
     )
     image_service = create_default_image_service()
+    history = create_default_short_term_memory_service()
+    stickers = None
+    if image_service.enabled and _read_bool("STICKERS_ENABLED", True):
+        stickers = Stickers(setting("STICKERS_PATH", ".mem0/stickers.sqlite3"), image_service,
+            history, resolved_chat_llm, getattr(memory_client, "embedding_model", None),
+            auto=_read_bool("STICKERS_AUTO_LEARN", True), limit=_read_int("STICKERS_PER_GROUP", 500))
+        for tool in stickers.tools():
+            tools.register(tool)
     orchestrator = ChatOrchestrator(
+        stickers=stickers,
         short_term_limit=_read_int("SHORT_TERM_MEMORY_PROMPT_MESSAGES", 100),
-        short_term_memory=create_default_short_term_memory_service(),
+        short_term_memory=history,
         long_term_memory=long_term_memory,
         conversation_archive=conversation_archive,
         chat_agent=ChatAgent(llm=resolved_chat_llm, tools=tools),
@@ -326,6 +342,7 @@ def create_default_application(
     weather = Weather(record_sent_message=orchestrator.record_sent_message)
     tools.register(weather.tool())
     return ChatBotApplication(
+        stickers=stickers,
         weather=weather,
         orchestrator=orchestrator,
         long_term_memory=long_term_memory,

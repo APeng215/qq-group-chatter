@@ -101,6 +101,7 @@ class ChatOrchestrator:
         web_search: WebSearch | None = None,
         short_term_limit: int = 100,
         image_service=None,
+        stickers=None,
     ):
         self._short_term_memory = short_term_memory
         self._long_term_memory = long_term_memory
@@ -111,6 +112,7 @@ class ChatOrchestrator:
             raise ValueError("short_term_limit must be positive")
         self._short_term_limit = short_term_limit
         self._image_service = image_service
+        self._stickers = stickers
 
     def referenced_image_ids(self) -> set[str]:
         return self._short_term_memory.referenced_image_ids()
@@ -206,6 +208,7 @@ class ChatOrchestrator:
                     image_snapshot=image_snapshot,
                 )
                 return PendingAssistantReply(
+                    sticker=getattr(decision, "sticker", None),
                     context=context,
                     content=reply,
                     timestamp=time(),
@@ -251,6 +254,8 @@ class ChatOrchestrator:
         )
         await self._short_term_memory.add_message(message)
         await self._archive_message(message)
+        if self._stickers is not None and prepared:
+            self._stickers.observe(context, message)
 
     async def _resolve_decision(
         self,
