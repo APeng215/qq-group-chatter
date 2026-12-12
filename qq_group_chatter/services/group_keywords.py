@@ -42,6 +42,7 @@ class GroupKeywords:
             return {"error": "group_only"}
         key = f"{context.bot_user_id}:{context.group_id}"
         words = self.words(context.bot_user_id, context.group_id)
+        previous = words
         if action in ("set", "add", "remove"):
             if not keywords or any(not w.strip() for w in keywords):
                 return {"error": "请明确指定非空关键词"}
@@ -62,7 +63,9 @@ class GroupKeywords:
             temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
             temp.replace(self.path)
             self.groups = data
-        return {"keywords": words, "trigger_enabled": KEYWORD_ENABLED}
+        return {"keywords": words, "trigger_enabled": KEYWORD_ENABLED,
+                "added": [w for w in words if w not in previous],
+                "removed": [w for w in previous if w not in words]}
 
 
 KEYWORD_ENABLED = setting("CHAT_KEYWORD_TRIGGER_ENABLED", "true").lower() not in {"0", "false", "off", "no"}

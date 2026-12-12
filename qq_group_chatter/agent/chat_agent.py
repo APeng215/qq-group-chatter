@@ -570,6 +570,12 @@ def _format_current_speaker(context: ConversationContext) -> str:
 
 
 def _format_addressed_to_bot(context: ConversationContext) -> str:
+    if context.wake_keyword:
+        label = json.dumps(context.wake_keyword, ensure_ascii=False)
+        result = f"已明确指向神奈\n唤醒方式：关键词\n命中关键词：{label}"
+        if context.keyword_only:
+            result += "\n本轮文字只是喊了已有称呼或暗号。自然应声或接梗，不重复确认之前的约定，不修改称呼。"
+        return result
     if context.is_addressed_to_bot:
         return "已明确指向神奈"
     return "未明确指向神奈，仅作为会话背景"

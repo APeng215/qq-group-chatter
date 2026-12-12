@@ -40,6 +40,7 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
     last_trace = None
     termination = "model_call_limit"
     store = getattr(llm, "trace_store", None)
+    bare_call = getattr(context, "keyword_only", False)
     def record(action, **kwargs):
         if store is not None and last_trace:
             store.record_result(trace_id=last_trace, parsed_action=action, **kwargs)
@@ -55,7 +56,10 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                         "本轮执行预算即将用尽。停止调用工具，依据已有结果回答，并明确尚未完成的部分。"})
                 with observe_duration(metric=LLM_LATENCY_SECONDS, labels={"component": "chat_agent"},
                                       log_name="llm_call", log_fields={"component": "chat_agent"}):
-                    result = await llm.ainvoke_messages(messages, tools=registry.definitions(),
+                    definitions = registry.definitions()
+                    if bare_call:
+                        definitions = [t for t in definitions if t["function"]["name"] != "group_keywords"]
+                    result = await llm.ainvoke_messages(messages, tools=definitions,
                         tool_choice="none" if final_step else "auto", image_snapshot=image_snapshot,
                         trace_context={"round_id": context.round_id, "attempt": step + 1, "current_user_message": prompt})
                 last_trace = result.trace_id
@@ -77,7 +81,9 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                         if not isinstance(arguments, dict):
                             raise ValueError("Arguments must be an object")
                         key = name + json.dumps(arguments, sort_keys=True, ensure_ascii=False)
-                        if key in cache:
+                        if bare_call and name == "group_keywords":
+                            output = json.dumps({"error": "already_addressed", "message": "只是在喊你，直接应声即可。"}, ensure_ascii=False)
+                        elif key in cache:
                             output = cache[key]
                             cached = True
                         elif final_step or (limits.tool_calls and executions >= limits.tool_calls):
@@ -88,7 +94,7 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                                 noticed = True
                                 if on_search_start:
                                     try:
-                                        notice = on_search_start("我查一下，稍等。")
+                                        notice = on_search_start("等我查查。")
                                         if inspect.isawaitable(notice):
                                             await notice
                                     except Exception:

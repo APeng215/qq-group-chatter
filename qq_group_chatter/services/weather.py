@@ -68,7 +68,7 @@ class Weather:
         self.worker = None
 
     def tool(self):
-        return AgentTool("group_weather", "当前群每天北京时间09:00天气订阅。status查看，add登记单个城市（city只填城市名，region填省或国家，重名追问），remove用列表全名删除。登记不会开启。本轮明确要求开启或结合上文明确确认（如“开启”）即可enable，无固定口令，disable关闭保留地点。查今日天气用搜索。",
+        return AgentTool("group_weather", "群友想让你每天早上报天气、顺便报另一个城市或以后不用报了。每天北京时间09:00，只管本群。status查看，add登记单个城市（city只填城市名，region填省或国家，重名追问），remove可用城市简称，重名时先问清。按实际变化回答，没变化时别重复报喜。登记不会开启。本轮明确要求开启或结合上文明确确认（如“开启”）即可enable，无固定口令，disable关闭保留地点。查今日天气用搜索。",
             {"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["status", "add", "remove", "enable", "disable"]},
                 "city": {"type": "string", "minLength": 1, "maxLength": 100},
@@ -99,23 +99,31 @@ class Weather:
         data = self.read()
         sub = data.setdefault(key, {"enabled": False, "cities": {}})
         cities = sub["cities"]
+        before = sub["enabled"], list(cities)
         if action == "enable":
             if not cities:
-                return {"error": "请先登记城市，当前未开启"}
+                return {"error": "还没说要报哪里的天气，问问群友想听哪个城市"}
             sub["enabled"] = True
         elif action == "disable":
             sub["enabled"] = False
         elif action == "add":
             cities.update(matches)
         elif action == "remove":
-            if city not in cities:
-                return {"error": "请使用已登记的地点全名", "cities": list(cities)}
-            del cities[city]
+            city = city.strip()
+            candidates = [city] if city in cities else [
+                label for label in cities
+                if label.split()[-1].removesuffix("市") == city.removesuffix("市")
+                and (not region or region.removesuffix("省") in label)]
+            if len(candidates) != 1:
+                return {"error": "有好几个同名的地方，问清是哪一个" if candidates else "本群没在报这个地方",
+                        "cities": candidates or list(cities)}
+            del cities[candidates[0]]
             if not cities:
                 sub["enabled"] = False
         if action != "status":
             self.write(data)
-        return {"enabled": sub["enabled"], "cities": list(cities), "time": "北京时间 09:00"}
+        return {"enabled": sub["enabled"], "cities": list(cities), "time": "北京时间 09:00",
+                "changed": before != (sub["enabled"], list(cities))}
 
     async def start(self):
         if self.worker is None:
@@ -164,7 +172,7 @@ class Weather:
             # Reserve before sending. QQ may accept a message even if the call times out.
             data[key]["attempt"] = day
             self.write(data)
-            text = "早上好！今天的天气（北京时间）\n" + "\n".join(lines) + "\n数据来源 Open-Meteo"
+            text = "早呀，今天出门前看看天气吧～\n" + "\n".join(lines) + "\n数据来源 Open-Meteo"
             async with asyncio.timeout(15):
                 result = await bot.call_api("send_group_msg", group_id=int(group),
                     message=[{"type": "text", "data": {"text": text}}])

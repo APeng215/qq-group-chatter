@@ -22,12 +22,12 @@ class TeamTools:
 
     def tools(self):
         return [
-            AgentTool("weishu_roster", "查看或维护当前群的卫戍协议队友名单。仅在用户明确要求时增删；先搜索群成员确认QQ号，重名先询问。名单不是长期记忆。",
+            AgentTool("weishu_roster", "下次卫戍叫上谁、以后不用喊谁、平时一起玩的有谁。区分长期约定和这局临时来不了。changed=false 表示名单没变，别说刚刚加上或移除。仅在用户明确要求时增删；先搜索群成员确认QQ号，重名先询问。名单不是长期记忆。",
                 {"type": "object", "properties": {
                     "action": {"type": "string", "enum": ["list", "add", "remove"]},
                     "user_id": {"type": "string", "pattern": "^[0-9]+$", "maxLength": 20}},
                  "required": ["action"], "additionalProperties": False}, self.roster, requires_context=True, cacheable=False),
-            AgentTool("weishu_summon", "仅当本轮用户明确要求召集卫戍协议队友时调用。向当前群发送真正的@消息；每次召集仅调用一次，不自动重试。成功后只简短确认，不重复发送召集文字。",
+            AgentTool("weishu_summon", "仅当本轮用户明确要求召集卫戍协议队友时调用。向当前群发送真正的@消息；每次召集仅调用一次，不自动重试。成功只表示已喊人，不代表有人答应来。若有人没喊到，简短说明。不要再发一遍召集文字。",
                 {"type": "object", "properties": {}, "additionalProperties": False}, self.summon, requires_context=True),
         ]
 
@@ -62,6 +62,7 @@ class TeamTools:
         async with self.lock:
             data = self._read()
             members = data.get(group, {})
+            previous = members.get(user_id)
             if action == "add":
                 if user_id == str(context.bot_user_id):
                     return {"error": "cannot_add_bot"}
@@ -78,7 +79,11 @@ class TeamTools:
             if action != "list":
                 data[group] = members
                 self._write(data)
-            return {"members": [{"user_id": uid, "nickname": name} for uid, name in members.items()],
+            change = {}
+            if action != "list":
+                change = {"changed": (previous is None) if action == "add" else (previous is not None),
+                          "nickname": members.get(user_id, previous)}
+            return {**change, "members": [{"user_id": uid, "nickname": name} for uid, name in members.items()],
                     "total": len(members), "action": action}
 
     async def summon(self, *, context):
@@ -102,7 +107,8 @@ class TeamTools:
             message = []
             for uid in targets:
                 message.extend([{"type": "at", "data": {"qq": uid}}, {"type": "text", "data": {"text": " "}}])
-            message.append({"type": "text", "data": {"text": "卫戍协议集合啦，有空的队友来报到～"}})
+            invitation = "卫戍协议开一局？有空的来呀～"
+            message.append({"type": "text", "data": {"text": invitation}})
             # Mark before sending: a timeout may mean QQ accepted the message.
             self.last_attempt[group] = now
             result = await bot.call_api("send_group_msg", group_id=int(group), message=message)
@@ -110,12 +116,13 @@ class TeamTools:
             if self.record_sent_message is not None:
                 try:
                     await self.record_sent_message(context=context,
-                        content=" ".join(f"[提及用户 QQ:{uid}]" for uid in targets) + " 卫戍协议集合啦，有空的队友来报到～",
+                        content=" ".join(f"[提及用户 QQ:{uid}]" for uid in targets) + " " + invitation,
                         message_id=result.get("message_id") if isinstance(result, dict) else None,
                         mentioned_user_ids=targets)
                 except Exception as exc:
                     record_error("team_message_record", exc)
                     recording_failed = True
-            return {"sent": True, "mentioned_user_ids": targets, "skipped_user_ids": skipped,
+            return {"sent": True, "mentioned_user_ids": targets,
+                    "skipped_names": [members[uid] for uid in skipped], "skipped_user_ids": skipped,
                     "recording_failed": recording_failed,
                     "message_id": result.get("message_id") if isinstance(result, dict) else None}

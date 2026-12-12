@@ -47,6 +47,17 @@ async def test_group_opt_in(service, monkeypatch):
     bot.call_api.assert_awaited_once()
 
 
+async def test_remove_city_by_name_only_when_unambiguous(service):
+    configure = service.configure
+    for city in ["甲省 同名市", "乙省 同名市"]:
+        await configure(context=ctx(), action="add", city=city)
+    await configure(context=ctx(), action="enable")
+    assert "error" in await configure(context=ctx(), action="remove", city="同名")
+    result = await configure(context=ctx(), action="remove", city="同名", region="甲省")
+    assert result["cities"] == ["乙省 同名市"] and result["enabled"]
+    assert not (await configure(context=ctx(), action="remove", city="同名"))["enabled"]
+
+
 async def test_skip_late_and_recheck_during_fetch(service, monkeypatch):
     await service.configure(context=ctx(), action="add", city="杭州")
     await service.configure(context=ctx(), action="enable")

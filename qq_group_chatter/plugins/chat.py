@@ -114,6 +114,11 @@ def _enrich_context(context, event):
             quote = QuotedMessage(context.reply_to_message_id, _segments_text(message),
                 _optional_event_text(_segment_value(sender, "user_id")),
                 _optional_event_text(_segment_value(sender, "card") or _segment_value(sender, "nickname")))
+    if context.conversation_type == "group" and CHAT_KEYWORD_TRIGGER_ENABLED:
+        text, word = _keyword_match(event)
+        if word and word != "卫戍集结":
+            bare = text.strip(" ，。！？、,.!?~～…") == word.strip(" ，。！？、,.!?~～…")
+            context = replace(context, wake_keyword=word, keyword_only=bare)
     return replace(context, mentioned_user_ids=mentions, quoted_message=quote)
 
 
@@ -176,24 +181,25 @@ def _segments_text(segments, *, bot_user_id=None) -> str:
     return " ".join(parts).strip()
 
 
-def _is_addressed_to_bot(event) -> bool:
-    original = getattr(event, "original_message", None)
-    if original is not None:
-        parts = [str(_segment_value(_segment_value(s, "data") or {}, "text") or "")
-                 for s in original if _segment_value(s, "type") == "text"]
-        original_text = "".join(parts).lstrip()
-    else:
-        parts = [str(_segment_value(_segment_value(s, "data") or {}, "text") or "")
-                 for s in getattr(event, "message", []) if _segment_value(s, "type") == "text"]
-        original_text = "".join(parts).lstrip()
-    if "卫戍集结" in original_text:
-        return True
+def _keyword_match(event):
+    segments = getattr(event, "original_message", None) or getattr(event, "message", None) or []
+    text = "".join(str(_segment_value(_segment_value(s, "data") or {}, "text") or "")
+                   for s in segments if _segment_value(s, "type") == "text").strip()
+    if "卫戍集结" in text:
+        return text, "卫戍集结"
     try:
         words = group_keywords.words(getattr(event, "self_id", None), getattr(event, "group_id", None))
     except (OSError, ValueError) as exc:
         record_error("group_keywords_read", exc)
         words = []
-    keyword = any(word in original_text for word in words)
+    return text, max((w for w in words if w in text), key=len, default=None)
+
+
+def _is_addressed_to_bot(event) -> bool:
+    original = getattr(event, "original_message", None)
+    original_text, keyword = _keyword_match(event)
+    if keyword == "卫戍集结":
+        return True
     if keyword and CHAT_KEYWORD_TRIGGER_ENABLED:
         return True
     if bool(getattr(event, "to_me", False)):

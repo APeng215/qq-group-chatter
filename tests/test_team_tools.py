@@ -32,8 +32,8 @@ async def test_roster_persists_and_groups_are_isolated(tmp_path):
     path = tmp_path / "roster.json"
     service = TeamTools(path, lambda _: bot)
     assert (await service.roster(context=context(), action="list"))["total"] == 0
-    await service.roster(context=context(), action="add", user_id="1")
-    await service.roster(context=context(), action="add", user_id="1")
+    assert (await service.roster(context=context(), action="add", user_id="1"))["changed"]
+    assert not (await service.roster(context=context(), action="add", user_id="1"))["changed"]
     restored = TeamTools(path, lambda _: bot)
     assert (await restored.roster(context=context(), action="list"))["members"] == [{"user_id": "1", "nickname": "小明"}]
     assert (await restored.roster(context=context("101"), action="list"))["total"] == 0
@@ -60,6 +60,7 @@ async def test_summon_real_mentions_skips_departed_members_and_deduplicates(tmp_
     results = await asyncio.gather(service.summon(context=context()), service.summon(context=context()))
     assert results[0]["mentioned_user_ids"] == ["1"]
     assert results[0]["skipped_user_ids"] == ["2"]
+    assert results[0]["skipped_names"] == ["小红"]
     assert results[1]["error"] == "cooldown"
     assert len(bot.sent) == 1
     assert bot.sent[0]["group_id"] == 100

@@ -259,3 +259,35 @@ def test_real_onebot_nickname_preprocessing_respects_disabled_switch(monkeypatch
     assert not chat.should_reply_to_message(event)
     monkeypatch.setattr(chat, "CHAT_KEYWORD_TRIGGER_ENABLED", True)
     assert chat.should_reply_to_message(event)
+
+
+@pytest.mark.parametrize("text,bare", [("凑企鹅", True), ("凑企鹅！！", True), ("凑企鹅，帮我查天气", False),
+                                       ("凑企鹅，以后也叫你小奈", False)])
+async def test_existing_wake_word_is_not_a_new_agreement(tmp_path, monkeypatch, text, bare):
+    from qq_group_chatter.plugins import chat
+    from qq_group_chatter.services.group_keywords import GroupKeywords
+    from qq_group_chatter.models import build_group_conversation_context
+    from qq_group_chatter.agent.chat_agent import _format_addressed_to_bot
+
+    store = GroupKeywords(tmp_path / "words.json")
+    monkeypatch.setattr(chat, "group_keywords", store)
+    monkeypatch.setattr(chat, "CHAT_KEYWORD_TRIGGER_ENABLED", True)
+    ctx = build_group_conversation_context(group_id=1, bot_user_id=9, user_id=2,
+        message_id=3, timestamp=1, nickname="test", is_addressed_to_bot=True)
+    await store.configure(context=ctx, action="add", keywords=["企鹅", "凑企鹅"])
+    event = SimpleNamespace(group_id=1, self_id=9, message=[{"type":"text","data":{"text":text}}])
+    ctx = chat._enrich_context(ctx, event)
+    assert ctx.wake_keyword == "凑企鹅" and ctx.keyword_only == bare
+    assert "凑企鹅" in _format_addressed_to_bot(ctx)
+    registry = ToolRegistry()
+    registry.register(store.tool())
+    registry.register(AgentTool("web_search", "search", {"type": "object"}, None))
+    class WakeModel(Model):
+        async def ainvoke_messages(self, messages, **kwargs):
+            names = [t["function"]["name"] for t in kwargs["tools"]]
+            assert ("group_keywords" in names) == (not bare)
+            assert "web_search" in names
+            return await super().ainvoke_messages(messages, **kwargs)
+    model = WakeModel([("", [call("group_keywords", {"action": "add", "keywords": ["小奈"]})]), ("在呢", [])])
+    await run_tools(model, registry, AgentLimits(), context=ctx, prompt=text, system_prompt="system")
+    assert ("小奈" in store.words(9, 1)) == (not bare)
