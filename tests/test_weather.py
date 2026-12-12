@@ -8,9 +8,9 @@ from qq_group_chatter.models import build_group_conversation_context
 from qq_group_chatter.services import weather
 
 
-def ctx(group=1, text="神奈，开启天气播报"):
-    return replace(build_group_conversation_context(group_id=group, user_id=3, bot_user_id=9,
-        nickname="测试", timestamp=1, message_id=2), weather_request=text)
+def ctx(group=1):
+    return build_group_conversation_context(group_id=group, user_id=3, bot_user_id=9,
+        nickname="测试", timestamp=1, message_id=2)
 
 
 @pytest.fixture
@@ -30,13 +30,11 @@ async def test_group_opt_in(service, monkeypatch):
     assert "error" in await configure(context=ctx(), action="enable")
     for group in [1, 2]:
         assert not (await configure(context=ctx(group), action="add", city="杭州"))["enabled"]
-    for text in ["神奈今天什么天气", "神奈不要开启天气播报", "神奈，开启天气播报是什么意思", "引用：开启天气播报"]:
-        assert "error" in await configure(context=ctx(text=text), action="enable")
     await service.tick()
     bot = service.bot_provider("9")
     bot.call_api.assert_not_called()
-    await configure(context=ctx(), action="add", city="上海")
     assert (await configure(context=ctx(), action="enable"))["enabled"]
+    assert (await configure(context=ctx(), action="add", city="上海"))["enabled"]
     await service.tick()
     await weather.Weather(service.path, service.bot_provider).tick()
     bot.call_api.assert_awaited_once()

@@ -115,7 +115,6 @@ class ConversationContext:
     round_id: str | None = None
     mentioned_user_ids: list[str] = field(default_factory=list)
     quoted_message: QuotedMessage | None = None
-    weather_request: str = field(default="", repr=False, compare=False)
 
 
 @dataclass(frozen=True)

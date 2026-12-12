@@ -1,7 +1,6 @@
 """Opt-in daily weather for the current bot and group."""
 import asyncio
 import json
-import re
 from datetime import datetime
 from pathlib import Path
 
@@ -61,14 +60,6 @@ async def forecast(name, coords):
     return f"{name}：{sky(daily['weather_code'][0])}，{low:g}～{high:g}℃{chance}"
 
 
-def explicit_enable(text):
-    text = re.sub(r"[\s，,。！!]", "", text)
-    return bool(re.fullmatch(
-        r"(?:神奈)?(?:请|帮我|给我|帮忙|麻烦|给本群|给这个群)*(?:开启|开通|打开|启用|订阅|启动)"
-        r"(?:本群|每天|每日|早上|上午|早晨|九点|9点|的|定时|自动|群里)*天气(?:预报|播报|早报|推送|提醒|订阅|报道)*"
-        r"(?:吧|啦|一下)?", text))
-
-
 class Weather:
     def __init__(self, path=None, bot_provider=_get_bot, record_sent_message=None):
         self.path = Path(path or setting("WEATHER_SUBSCRIPTIONS_PATH", ".mem0/weather.json"))
@@ -77,7 +68,7 @@ class Weather:
         self.worker = None
 
     def tool(self):
-        return AgentTool("group_weather", "当前群每天北京时间09:00天气订阅。status查看，add登记单个城市（city只填城市名，region填省或国家，重名追问），remove用列表全名删除。登记不会开启。仅本轮明确要求开启天气播报才enable，disable关闭保留地点。查今日天气用搜索。",
+        return AgentTool("group_weather", "当前群每天北京时间09:00天气订阅。status查看，add登记单个城市（city只填城市名，region填省或国家，重名追问），remove用列表全名删除。登记不会开启。本轮明确要求开启或结合上文明确确认（如“开启”）即可enable，无固定口令，disable关闭保留地点。查今日天气用搜索。",
             {"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["status", "add", "remove", "enable", "disable"]},
                 "city": {"type": "string", "minLength": 1, "maxLength": 100},
@@ -109,8 +100,6 @@ class Weather:
         sub = data.setdefault(key, {"enabled": False, "cities": {}})
         cities = sub["cities"]
         if action == "enable":
-            if not explicit_enable(context.weather_request):
-                return {"error": "请在本群单独说「神奈，开启天气播报」确认，不得自行开启"}
             if not cities:
                 return {"error": "请先登记城市，当前未开启"}
             sub["enabled"] = True
