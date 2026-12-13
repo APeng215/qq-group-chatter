@@ -102,6 +102,7 @@ class ChatOrchestrator:
         short_term_limit: int = 100,
         image_service=None,
         stickers=None,
+        group_repeat=None,
     ):
         self._short_term_memory = short_term_memory
         self._long_term_memory = long_term_memory
@@ -113,6 +114,7 @@ class ChatOrchestrator:
         self._short_term_limit = short_term_limit
         self._image_service = image_service
         self._stickers = stickers
+        self.group_repeat = group_repeat
 
     def referenced_image_ids(self) -> set[str]:
         return self._short_term_memory.referenced_image_ids()
@@ -233,7 +235,7 @@ class ChatOrchestrator:
         context: ConversationContext,
         user_message: str,
         attachments: list[ImageAttachment] | None = None,
-    ) -> None:
+    ) -> ChatMessage | None:
         content = user_message.strip()
         if not content:
             return
@@ -256,6 +258,7 @@ class ChatOrchestrator:
         await self._archive_message(message)
         if self._stickers is not None and prepared:
             self._stickers.observe(context, message)
+        return message
 
     async def _resolve_decision(
         self,

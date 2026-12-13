@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from contextlib import nullcontext
 from dataclasses import replace
 from time import time
 from qq_group_chatter.services.mentions import AT, mention_error, mention_text, render_mentions
@@ -42,20 +43,44 @@ if on_message is not None:
 
 
 async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: ChatOrchestrator) -> None:
-        text = _message_text_from_event(event)
-        if not should_record_message(event, text):
-            return
-        context = _context_from_event(event)
-        if context is None:
-            return
-        if hasattr(orchestrator, "resolve_context"):
-            context = await orchestrator.resolve_context(context)
-        if not should_reply_to_message(event) and not context.is_addressed_to_bot:
-            attachments = _image_attachments_from_event(event)
-            await orchestrator.record_user_message(context=context, user_message=text,
-                **({"attachments": attachments} if attachments else {}))
-            return
+    text = _message_text_from_event(event)
+    if not should_record_message(event, text):
+        return
+    context = _context_from_event(event)
+    if context is None:
+        return
+    if hasattr(orchestrator, "resolve_context"):
+        context = await orchestrator.resolve_context(context)
+    repeat = getattr(orchestrator, "group_repeat", None) if context.conversation_type == "group" else None
+    if should_reply_to_message(event) or context.is_addressed_to_bot:
+        if repeat:
+            repeat.reset(context)
         await _handle_regular_chat(bot, event, context, text, orchestrator)
+        return
+
+    attachments = _image_attachments_from_event(event)
+    chain = repeat.chain(context) if repeat else None
+    # Keep arrival order even when one of the messages has to download an image.
+    async with chain.lock if chain else nullcontext():
+        recorded = await orchestrator.record_user_message(context=context, user_message=text,
+            **({"attachments": attachments} if attachments else {}))
+        if not chain or not recorded:
+            return
+        segments = getattr(event, "original_message", None) or getattr(event, "message", None) or []
+        try:
+            message = repeat.match(chain, context, segments, recorded.attachments)
+        except Exception as exc:
+            repeat.reset(context)
+            record_error("group_repeat_prepare", exc)
+            return
+    if message is not None:
+        try:
+            result = await bot.send(event, message)
+        except Exception as exc:
+            record_error("group_repeat_send", exc)
+            return
+        await orchestrator.record_sent_message(context=context, content=text,
+            message_id=_optional_event_text(_segment_value(result, "message_id")))
 
 
 def _context_from_event(event) -> ConversationContext | None:

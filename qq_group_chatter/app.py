@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from qq_group_chatter.agent.tools import ToolRegistry, setting
 from qq_group_chatter.services.deepseek_search import DeepSeekSearchClient
 from qq_group_chatter.services.group_tools import GroupTools
+from qq_group_chatter.services.group_repeat import GroupRepeat
 from qq_group_chatter.services.group_keywords import group_keywords
 from qq_group_chatter.services.team_tools import TeamTools
 from qq_group_chatter.services.weather import Weather
@@ -333,7 +334,12 @@ def create_default_application(
             auto=_read_bool("STICKERS_AUTO_LEARN", True), limit=_read_int("STICKERS_PER_GROUP", 500))
         for tool in stickers.tools():
             tools.register(tool)
+    repeat = None
+    threshold = _read_int("GROUP_REPEAT_THRESHOLD", 3)
+    if _read_bool("GROUP_REPEAT_ENABLED", True) and threshold > 0:
+        repeat = GroupRepeat(image_service, threshold=threshold)
     orchestrator = ChatOrchestrator(
+        group_repeat=repeat,
         stickers=stickers,
         short_term_limit=_read_int("SHORT_TERM_MEMORY_PROMPT_MESSAGES", 100),
         short_term_memory=history,
