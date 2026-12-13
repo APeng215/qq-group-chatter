@@ -91,3 +91,70 @@ async def test_api_failure_returns_safe_tool_error():
             raise RuntimeError("private server details")
     result = await registry(FailingBot(None)).call("group_info", {}, context=context())
     assert result == {"error": "RuntimeError", "message": "Tool execution failed"}
+
+
+class ProfileBot(Bot):
+    def __init__(self, member, profile):
+        super().__init__(member)
+        self.profile = profile
+
+    async def call_api(self, action, **params):
+        member = await super().call_api(action, **params)
+        if action != "get_stranger_info":
+            return member
+        if isinstance(self.profile, Exception):
+            raise self.profile
+        return self.profile
+
+
+async def test_profile_only_on_request_separates_group_and_account_fields():
+    bot = ProfileBot({"group_id": 100, "user_id": 1, "card": "小明", "level": "6", "is_robot": False},
+        {"user_id": "1", "qqLevel": 42, "age": 21, "sex": "male", "qid": "ming",
+         "long_nick": "今天休息", "reg_time": 1704067200, "status": 30, "is_vip": True,
+         "is_years_vip": False, "vip_level": 3, "birthday_month": 2, "birthday_day": 29,
+         "province": "浙江", "city": "杭州", "remark": "hidden", "phoneNum": "hidden",
+         "email": "hidden", "address": "hidden", "uid": "hidden", "card": "hidden"})
+    tools = registry(bot)
+    base = await tools.call("group_member_info", {"user_id": "1"}, context=context())
+    assert len(bot.calls) == 1 and "long_nick" not in base
+    full = await tools.call("group_member_info", {"user_id": "1", "include_profile": True}, context=context())
+    assert bot.calls[-1] == ("get_stranger_info", {"user_id": 1, "no_cache": True})
+    assert full == {**base, "qq_level": 42, "age": 21, "sex": "male", "qid": "ming",
+                    "long_nick": "今天休息", "reg_time": 1704067200, "registered_at": "2024-01-01 08:00",
+                    "online_status": "离开", "is_vip": True, "is_years_vip": False, "vip_level": 3,
+                    "birthday": "02-29", "province": "浙江", "city": "杭州"}
+    assert full["card"] == "小明" and full["level"] == "6" and "hidden" not in str(full)
+
+
+@pytest.mark.parametrize("member", [None, {}, {"user_id": 2}, {"group_id": 9, "user_id": 1}])
+async def test_profile_requires_current_group_member(member):
+    bot = ProfileBot(member, {})
+    args = {"user_id": "1", "include_profile": True}
+    assert "error" in await registry(bot).call("group_member_info", args, context=context(kind="private"))
+    assert not bot.calls
+    assert "error" in await registry(bot).call("group_member_info", args, context=context())
+    assert len(bot.calls) == 1
+
+
+@pytest.mark.parametrize("profile", [None, TimeoutError(), {"user_id": 9, "long_nick": "hidden"}])
+async def test_failed_profile_preserves_membership(profile):
+    bot = ProfileBot({"user_id": 1, "role": "admin"}, profile)
+    result = await registry(bot).call("group_member_info", {"user_id": "1", "include_profile": True}, context=context())
+    assert result == {"user_id": 1, "role": "admin", "profile_unavailable": True}
+
+
+async def test_rank_and_filter_before_pagination(monkeypatch):
+    monkeypatch.setattr("qq_group_chatter.services.group_tools.time", lambda: 1704067200)
+    tools = registry(Bot([
+        {"user_id": 1, "qq_level": "9", "shut_up_timestamp": 1704067100},
+        {"user_id": 2, "qq_level": 0, "age": 0, "sex": "unknown", "area": "", "title_expire_time": 0},
+        {"user_id": 3, "qq_level": 12, "shut_up_timestamp": 1704070800, "is_robot": False}]))
+    page = await tools.call("group_search_members", {"sort_by": "qq_level", "limit": 1}, context=context())
+    assert page["total"] == 2 and page["missing_qq_levels"] == 1 and page["next_offset"] == 1
+    assert page["items"][0]["user_id"] == 3
+    muted = await tools.call("group_search_members", {"muted_only": True}, context=context())
+    assert muted["missing_mute_status"] == 1
+    assert muted["items"] == [{"user_id": 3, "muted": True, "muted_until": "2024-01-01 09:00",
+                               "shut_up_timestamp": 1704070800, "qq_level": 12, "is_robot": False}]
+    all_members = await tools.call("group_search_members", {}, context=context())
+    assert all_members["items"][1] == {"user_id": 2}
