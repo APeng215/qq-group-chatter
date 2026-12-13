@@ -339,7 +339,7 @@ def create_default_application(
     )
     for tool in TeamTools(record_sent_message=orchestrator.record_sent_message).tools():
         tools.register(tool)
-    weather = Weather(record_sent_message=orchestrator.record_sent_message)
+    weather = Weather(record_sent_message=orchestrator.record_sent_message, llm=resolved_chat_llm)
     tools.register(weather.tool())
     return ChatBotApplication(
         stickers=stickers,

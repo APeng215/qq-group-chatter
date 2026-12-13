@@ -18,7 +18,7 @@ def service(tmp_path, monkeypatch):
     async def lookup(city, region):
         return {city: [30, 120]}
     monkeypatch.setattr(weather, "lookup", lookup)
-    monkeypatch.setattr(weather, "forecast", AsyncMock(return_value="晴"))
+    monkeypatch.setattr(weather, "forecast", AsyncMock(return_value=weather.Forecast("晴", 5, 15, 0)))
     monkeypatch.setattr(weather, "now", lambda: datetime(2026, 12, 12, 9, 0))
     bot = AsyncMock()
     bot.call_api.return_value = {"message_id": 5}
@@ -66,7 +66,7 @@ async def test_skip_late_and_recheck_during_fetch(service, monkeypatch):
     weather.forecast.assert_not_called()
     async def cancel(*args):
         await service.configure(context=ctx(), action="remove", city="杭州")
-        return "晴"
+        return weather.Forecast("晴", 5, 15, 0)
     monkeypatch.setattr(weather, "now", lambda: datetime(2026, 12, 13, 9, 0))
     monkeypatch.setattr(weather, "forecast", cancel)
     await service.tick()
@@ -79,3 +79,27 @@ async def test_ambiguous_and_private(service, monkeypatch):
     assert "candidates" in await service.configure(context=ctx(), action="add", city="同名")
     assert "error" in await service.configure(context=replace(ctx(), conversation_type="private"), action="enable")
     assert not service.path.exists()
+
+
+async def test_natural_morning_report(service, monkeypatch):
+    for city in ["中国 浙江 杭州市", "中国 北京市 北京市"]:
+        await service.configure(context=ctx(), action="add", city=city)
+    await service.configure(context=ctx(), action="enable")
+    monkeypatch.setattr(weather, "forecast", AsyncMock(side_effect=[
+        weather.Forecast("阵雨", 8.9, 12.4, 100), weather.Forecast("阴", -6.7, 0.1, 0)]))
+    service.llm = AsyncMock()
+    service.llm.ainvoke.return_value = '{"北京":"北京阴天，-6.7到0.1℃，降水概率0%，可别冻着。","杭州":"杭州的伞带上呀，阵雨，降水概率100%，8.9～12.4℃。"}'
+    await service.tick()
+    text = service.bot_provider("9").call_api.await_args.kwargs["message"][0]["data"]["text"]
+    assert text.startswith("北京阴天") and "杭州的伞" in text and "来源" not in text
+    assert service.record.await_args.kwargs["content"] == text
+    assert service.llm.ainvoke.await_args.kwargs["trace_context"]["component"] == "weather"
+
+
+@pytest.mark.parametrize("raw", ['{"杭州":"杭州晴，5到15℃，0%，来源 Open-Meteo"}',
+                                 '{"杭州":"杭州晴，5到15℃，90%"}', '{}', 'bad'])
+async def test_invalid_weather_reply_uses_source_free_fallback(service, raw):
+    service.llm = AsyncMock()
+    service.llm.ainvoke.return_value = raw
+    text = await service.compose({"杭州": weather.Forecast("晴", 5, 15, 0)}, "2026-12-13")
+    assert "5～15℃" in text and " 0%" in text and "来源" not in text and "Open-Meteo" not in text

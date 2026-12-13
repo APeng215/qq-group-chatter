@@ -1,11 +1,15 @@
 """Opt-in daily weather for the current bot and group."""
 import asyncio
 import json
+import re
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
 import httpx
 
+from qq_group_chatter.agent.identity import BOT_IDENTITY_PROMPT
+from qq_group_chatter.prompt_loader import load_prompt
 from qq_group_chatter.agent.tools import AgentTool, setting
 from qq_group_chatter.models import build_group_conversation_context
 from qq_group_chatter.observability import record_error
@@ -56,16 +60,67 @@ async def forecast(name, coords):
         daily = response.raise_for_status().json()["daily"]
     low, high = daily["temperature_2m_min"][0], daily["temperature_2m_max"][0]
     rain = daily["precipitation_probability_max"][0]
-    chance = f"，最高降水概率 {rain}%" if rain is not None else ""
-    return f"{name}：{sky(daily['weather_code'][0])}，{low:g}～{high:g}℃{chance}"
+    return Forecast(sky(daily["weather_code"][0]), low, high, rain)
+
+
+@dataclass(frozen=True)
+class Forecast:
+    sky: str
+    low: float
+    high: float
+    rain: int | None
+
+    def facts(self):
+        rain = f"，最高降水概率 {self.rain}%" if self.rain is not None else ""
+        return f"{self.sky}，{self.low:g}～{self.high:g}℃{rain}"
+
+
+def city_names(labels):
+    short = [label.split()[-1].removesuffix("市") for label in labels]
+    return [name if name and short.count(name) == 1 else label
+            for label, name in zip(labels, short)]
 
 
 class Weather:
-    def __init__(self, path=None, bot_provider=_get_bot, record_sent_message=None):
+    def __init__(self, path=None, bot_provider=_get_bot, record_sent_message=None, llm=None):
         self.path = Path(path or setting("WEATHER_SUBSCRIPTIONS_PATH", ".mem0/weather.json"))
-        self.bot_provider = bot_provider
+        self.bot_provider = bot_provider or _get_bot
         self.record = record_sent_message
+        self.llm = llm
         self.worker = None
+
+    async def compose(self, forecasts, day):
+        facts = {city: f.facts() for city, f in forecasts.items()}
+        if self.llm is not None:
+            try:
+                async with asyncio.timeout(max(0.1, min(25, 56 - now().second))):
+                    raw = await self.llm.ainvoke(
+                        json.dumps({"日期": day, "各地预报": {k: asdict(v) for k, v in forecasts.items()}},
+                                   ensure_ascii=False),
+                        system_prompt=BOT_IDENTITY_PROMPT + "\n" + load_prompt("weather_morning.txt"),
+                        response_format={"type": "json_object"},
+                        trace_context={"component": "weather", "operation": "morning_report"})
+                parts = json.loads(raw)
+                if not isinstance(parts, dict) or set(parts) != set(facts):
+                    raise ValueError("Missing forecast")
+                paragraphs = []
+                for city, text in parts.items():
+                    f = forecasts[city]
+                    if not isinstance(text, str) or city not in text or re.search(
+                            r"来源|数据来自|提供商|open[\s_-]*meteo|https?://|www\.|[{}<>]|\[CQ:", text, re.I):
+                        raise ValueError("Invalid weather prose")
+                    expected = [f.low, f.high]
+                    if f.rain is not None:
+                        expected.append(f.rain)
+                    numbers = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", text.replace("−", "-"))]
+                    chances = re.findall(r"(\d+)\s*[%％]", text)
+                    if sorted(numbers) != sorted(expected) or chances != ([] if f.rain is None else [str(f.rain)]):
+                        raise ValueError("Weather values changed")
+                    paragraphs.append(text.strip())
+                return "\n".join(paragraphs)
+            except Exception as exc:
+                record_error("weather_compose", exc)
+        return "\n".join(f"{city}今天{fact}" for city, fact in facts.items())
 
     def tool(self):
         return AgentTool("group_weather", "群友想让你每天早上报天气、顺便报另一个城市或以后不用报了。每天北京时间09:00，只管本群。status查看，add登记单个城市（city只填城市名，region填省或国家，重名追问），remove可用城市简称，重名时先问清。按实际变化回答，没变化时别重复报喜。登记不会开启。本轮明确要求开启或结合上文明确确认（如“开启”）即可enable，无固定口令，disable关闭保留地点。查今日天气用搜索。",
@@ -157,14 +212,15 @@ class Weather:
             bot = self.bot_provider(bot_id)
             results = await asyncio.gather(*(forecast(k, v) for k, v in sub["cities"].items()),
                                            return_exceptions=True)
-            lines = []
-            for name, result in zip(sub["cities"], results):
+            forecasts = {}
+            for name, result in zip(city_names(sub["cities"]), results):
                 if isinstance(result, Exception):
                     record_error("weather_forecast", result)
                 else:
-                    lines.append(result)
-            if not lines:
+                    forecasts[name] = result
+            if not forecasts:
                 return
+            text = await self.compose(forecasts, day)
             data = self.read()
             current = now()
             if data.get(key) != sub or current.strftime("%Y-%m-%d %H:%M") != day + " 09:00":
@@ -172,7 +228,6 @@ class Weather:
             # Reserve before sending. QQ may accept a message even if the call times out.
             data[key]["attempt"] = day
             self.write(data)
-            text = "早呀，今天出门前看看天气吧～\n" + "\n".join(lines) + "\n数据来源 Open-Meteo"
             async with asyncio.timeout(15):
                 result = await bot.call_api("send_group_msg", group_id=int(group),
                     message=[{"type": "text", "data": {"text": text}}])

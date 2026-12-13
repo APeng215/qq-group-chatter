@@ -8,6 +8,8 @@ from qq_group_chatter.time_utils import LOCAL_TIMEZONE
 
 
 def feature(trace):
+    if trace.get("component") == "weather":
+        return "天气早报"
     component = trace.get("component")
     op = trace.get("operation")
     if component == "stickers":
