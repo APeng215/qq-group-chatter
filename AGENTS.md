@@ -136,3 +136,8 @@ python -c "from qq_group_chatter.app import create_default_mem0_client; c=create
 - 不要把 assistant 回复用于长期记忆 planner。
 - 不要提交 `.env`、`.mem0/`、`logs/llm-traces.jsonl`、`*.egg-info/`、缓存目录或 API key。
 - 修改默认模型、记忆 scope、持久化策略前，先确认用户是否真的改变了需求。
+
+## 部署偏好
+
+- 用户要求代码更新完成后主动测试并部署到 SSH 别名 `shennai` 的 `D:\qq-group-chatter`，无需再次提醒。若用户指定仅本地修改或暂不部署，以当次要求为准。
+- 部署前核对服务器版本和工作区，保留服务器配置、运行数据及本地修改。沿用现有 `QQGroupChatter-NoneBot` 计划任务，优雅停止后启动，验证进程、控制台和 OneBot 连接。不要向真实群发送测试消息。

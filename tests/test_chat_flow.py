@@ -781,3 +781,39 @@ async def test_orchestrator_returns_no_search_source_message_without_grounded_re
 
     assert pending_reply.content == "我搜了一下，但没找到足够可靠的网页正文来确认。"
     assert responder.grounded_calls == []
+
+
+@pytest.mark.parametrize("targets,text", [(["1"], "[at:1]"), (["1", "2"], "问问[at:1]和[at:2]，来吗？[CQ:at,qq=all]")])
+async def test_inline_mention_reply_round_trip(targets, text):
+    from unittest.mock import AsyncMock
+    from qq_group_chatter.agent.deepseek_llm import ToolModelResponse
+    from qq_group_chatter.plugins.chat import _send_reply_and_record
+
+    context = build_group_conversation_context(group_id=100, bot_user_id=200, user_id=1,
+        message_id=10, nickname="小明", timestamp=1)
+    bot = AsyncMock()
+    bot.call_api.return_value = [{"user_id": 1}, {"user_id": 2}]
+    bot.send.return_value = {"message_id": 11}
+    llm = AsyncMock(trace_store=None)
+    llm.ainvoke_messages.return_value = ToolModelResponse(text, [], "", "stop", None)
+    history = ShortTermMemoryService()
+    memory = FakeLongTermMemory()
+    orchestrator = ChatOrchestrator(short_term_memory=history, long_term_memory=memory,
+        chat_agent=ChatAgent(llm))
+    reply = await orchestrator.handle_message(context=context, user_message="神奈，at我")
+    llm.ainvoke_messages.assert_awaited_once()
+    await _send_reply_and_record(bot, object(), reply, orchestrator)
+    if len(targets) == 1:
+        bot.call_api.assert_not_called()
+    else:
+        bot.call_api.assert_awaited_once_with("get_group_member_list", group_id=100)
+    bot.send.assert_awaited_once()
+    message = bot.send.await_args.args[1]
+    assert [seg.data["qq"] for seg in message if seg.type == "at"] == targets
+    assert "".join(f"[at:{seg.data['qq']}]" if seg.type == "at" else seg.data["text"] for seg in message) == text
+    messages = await history.get_recent(context.conversation_id)
+    assert len(messages) == 2
+    assert messages[-1].mentioned_user_ids == targets
+    assert messages[-1].message_id == "11"
+    assert messages[-1].content == text.replace("[at:", "[提及用户 QQ:")
+    assert len(memory.enqueued) == 1

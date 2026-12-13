@@ -588,3 +588,21 @@ async def test_custom_keywords_live_group_scope_and_restart(tmp_path, monkeypatc
     assert matches("神奈", original_message=[{"type": "at", "data": {"qq": "654321"}}])
     await update(context=context, action="reset")
     assert matches("神奈")
+
+
+@pytest.mark.parametrize("kind,content", [
+    ("private", "[at:123456]"), ("group", "[at:all]"), ("group", "[at:200]"),
+    ("group", "[at:123456]" * 6), ("group", "开头[at:123456]\n\n[at:404]"),
+])
+async def test_invalid_inline_mention_does_not_ping_anyone(kind, content):
+    from unittest.mock import AsyncMock
+    bot = FakeBot()
+    bot.call_api = AsyncMock(return_value=[{"user_id": 123456}, {"user_id": 200}])
+    ctx = replace(context(), conversation_type=kind, bot_user_id="200")
+    reply = replace(pending_reply(), context=ctx, content=content)
+    orchestrator = FakeOrchestrator()
+    await _send_reply_and_record(bot, event(), reply, orchestrator)
+    assert len(bot.sent) == 1
+    assert isinstance(bot.sent[0]["message"], str)
+    assert "[at:" not in bot.sent[0]["message"]
+    assert orchestrator.recorded[0].content == bot.sent[0]["message"]

@@ -301,12 +301,57 @@ def should_reply_to_message(event) -> bool:
     return True
 
 
+_AT = re.compile(r"\[at:([^\]\n]*)\]", re.IGNORECASE)
+
+
+async def _mention_error(bot, context, content):
+    targets = _AT.findall(content)
+    if not targets:
+        return None
+    if context.conversation_type != "group" or not context.group_id:
+        return "只能在群里@群友哦。"
+    if len(targets) > 5:
+        return "一次最多能@五个人，先喊哪几位？"
+    if any(not re.fullmatch(r"[1-9][0-9]{0,19}", uid) or uid == context.bot_user_id for uid in targets):
+        return "没法这样@，你想喊哪位群友？"
+    # The sender is already identified by this group's event.
+    if set(targets) == {context.user_id}:
+        return None
+    try:
+        members = await asyncio.wait_for(
+            bot.call_api("get_group_member_list", group_id=int(context.group_id)), timeout=5)
+        if set(targets).issubset({str(member["user_id"]) for member in members}):
+            return None
+    except Exception as exc:
+        record_error("mention_lookup", exc)
+        return "暂时查不到群成员，这次没能@到。"
+    return "没在本群找到要喊的人，你能再确认一下吗？"
+
+
+def _render_mentions(paragraph):
+    from nonebot.adapters.onebot.v11 import Message, MessageSegment
+
+    message = Message()
+    start = 0
+    for match in _AT.finditer(paragraph):
+        if match.start() > start:
+            message.append(MessageSegment.text(paragraph[start:match.start()]))
+        message.append(MessageSegment.at(match[1]))
+        start = match.end()
+    if start < len(paragraph):
+        message.append(MessageSegment.text(paragraph[start:]))
+    return message
+
+
 async def _send_reply_and_record(
     bot,
     event,
     reply: PendingAssistantReply,
     orchestrator: ChatOrchestrator,
 ) -> None:
+    error = await _mention_error(bot, reply.context, reply.content)
+    if error:
+        reply = replace(reply, content=error, sticker=None)
     paragraphs = [part.strip() for part in re.split(r"\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*", reply.content) if part.strip()]
     # Record the complete reply once, only after all paragraphs were sent.
     send_result = None
@@ -314,9 +359,12 @@ async def _send_reply_and_record(
         for index, paragraph in enumerate(paragraphs):
             if index:
                 await asyncio.sleep(1)
-            send_result = await bot.send(event, paragraph)
+            targets = list(dict.fromkeys(_AT.findall(paragraph)))
+            message = _render_mentions(paragraph) if targets else paragraph
+            send_result = await bot.send(event, message)
             if hasattr(orchestrator, "record_sent_message"):
-                await orchestrator.record_sent_message(context=reply.context, content=paragraph,
+                await orchestrator.record_sent_message(context=reply.context, content=_AT.sub(r"[提及用户 QQ:\1]", paragraph),
+                    **({"mentioned_user_ids": targets} if targets else {}),
                     message_id=_optional_event_text(_segment_value(send_result, "message_id")))
         if reply.sticker:
             from nonebot.adapters.onebot.v11 import MessageSegment
@@ -339,6 +387,9 @@ async def _send_reply_and_record(
     except Exception as exc:
         record_error("send_reply", exc)
         raise
+    if _AT.search(reply.content):
+        reply = replace(reply, content=_AT.sub(r"[提及用户 QQ:\1]", reply.content))
+
     async def on_memory_error_notice(notice_text: str) -> None:
         await bot.send(event, notice_text)
 
