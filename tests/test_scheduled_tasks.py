@@ -162,3 +162,53 @@ async def test_chat_schedules_then_delivers_without_announcing_tools(env):
     env.bot.call_api.assert_awaited_once()
     assert env.record.await_args.kwargs["content"] == "[提及用户 QQ:2] 开会啦"
     assert not env.tasks.read()
+
+
+@pytest.mark.parametrize("mode", ["reminder", "generate"])
+async def test_schedule_mentions_other_members_only_at_delivery(env, mode):
+    env.bot.call_api.return_value = [{"user_id": 4}, {"user_id": 5}]
+    key = (await create(env, text="早安[at:4]和[at:5]！", delay_minutes=10, mode=mode))["id"]
+    env.bot.call_api.assert_awaited_once_with("get_group_member_list", group_id=1)
+    tasks = env.make()
+    job = tasks.read()[key]
+    assert job["targets"] == ["4", "5"]
+    env.bot.call_api.reset_mock()
+    env.bot.call_api.return_value = {"message_id": 42}
+    env.llm.ainvoke_messages.return_value = ToolModelResponse("早呀[at:9]！", [], "", "stop", None)
+    env.time += timedelta(minutes=10)
+    await tasks.deliver(key, job)
+    env.bot.call_api.assert_awaited_once()
+    args = env.bot.call_api.await_args
+    assert args.args == ("send_group_msg",) and args.kwargs["group_id"] == 1
+    segments = args.kwargs["message"]
+    assert [s["data"]["qq"] for s in segments if s["type"] == "at"] == ["4", "5"]
+    assert env.record.await_args.kwargs["mentioned_user_ids"] == ["4", "5"]
+    if mode == "reminder":
+        assert [s["type"] for s in segments] == ["text", "at", "text", "at", "text"]
+        assert env.record.await_args.kwargs["content"] == "早安[提及用户 QQ:4]和[提及用户 QQ:5]！"
+    else:
+        assert "[at:" not in env.llm.ainvoke_messages.await_args.args[0][1]["content"]
+        assert env.record.await_args.kwargs["content"] == "[提及用户 QQ:4] [提及用户 QQ:5] 早呀！"
+
+
+@pytest.mark.parametrize("target", ["all", "3", "99"])
+async def test_invalid_scheduled_mentions_are_not_saved(env, target):
+    env.bot.call_api.return_value = [{"user_id": 3}]
+    assert "error" in await create(env, text=f"[at:{target}]", delay_minutes=5)
+    assert not env.tasks.read()
+
+
+async def test_existing_plain_task_does_not_gain_mentions(env):
+    key = (await create(env, text="给小明的惊喜", delay_minutes=10))["id"]
+    tasks = env.make()
+    env.time += timedelta(minutes=10)
+    await tasks.deliver(key, tasks.read()[key])
+    env.bot.call_api.assert_awaited_once_with("send_group_msg", group_id=1,
+        message=[{"type": "text", "data": {"text": "给小明的惊喜"}}])
+
+
+async def test_schedule_mentions_without_fixed_headcount(env):
+    ids = [str(i) for i in range(10, 16)]
+    env.bot.call_api.return_value = [{"user_id": uid} for uid in ids]
+    key = (await create(env, text=" ".join(f"[at:{uid}]" for uid in ids), delay_minutes=1))["id"]
+    assert env.tasks.read()[key]["targets"] == ids

@@ -15,6 +15,7 @@ from qq_group_chatter.models import build_group_conversation_context, build_priv
 from qq_group_chatter.observability import record_error
 from qq_group_chatter.prompt_loader import load_prompt
 from qq_group_chatter.services.group_tools import _get_bot
+from qq_group_chatter.services.mentions import AT, mention_error, mention_text, render_mentions
 from qq_group_chatter.time_utils import LOCAL_TIMEZONE, TIME_FORMAT
 
 TASK_PROMPT = load_prompt("scheduled_reply.txt")
@@ -47,7 +48,7 @@ class ScheduledTasks:
             "at 是北京时间 YYYY-MM-DD HH:MM，delay_minutes 是从现在起几分钟，二选一。"
             "repeat 默认 once，daily 每天，weekly 每周。mode 默认 reminder（text 是到点原样发出的自然话语），"
             "generate 表示到时才创作或查询，text 写清独立任务和地点等必要条件。"
-            "群里提醒本人时 mention_me=true。list 查看自己的待办，cancel 用 list 返回的 id 取消一条。",
+            "群里提醒本人可用 mention_me=true。提醒其他群友时先确认身份，在 text 中写 [at:实际QQ号]，可多人，届时真实@。list 查看自己的待办，cancel 用 list 返回的 id 取消一条。",
             {"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["create", "list", "cancel"]},
                 "id": {"type": "string", "pattern": "^[a-f0-9]{12}$"},
@@ -78,6 +79,17 @@ class ScheduledTasks:
         if context.conversation_type == "group" and not context.group_id:
             return {"error": "missing_group"}
         scope = [context.bot_user_id, context.group_id, context.user_id]
+        # Resolve before reading the file: another task can change it during the lookup.
+        targets = []
+        if action == "create" and AT.search(text):
+            if not context.group_id:
+                return {"error": "只能在群里@群友。"}
+            targets = list(dict.fromkeys(AT.findall(text)))
+            error = await mention_error(self.bot_provider(context.bot_user_id), context, text)
+            if error:
+                return {"error": error}
+            if context.user_id in targets:
+                mention_me = False
         jobs = self.read()
         mine = {key: job for key, job in jobs.items() if job["scope"] == scope}
         if action == "list":
@@ -101,6 +113,12 @@ class ScheduledTasks:
             return {"error": "这个时间已经过去，请确认未来的时间。"}
         job = dict(scope=scope, at=due.isoformat(timespec="seconds"), repeat=repeat,
                    mode=mode, text=text.strip(), mention_me=bool(context.group_id and mention_me))
+        if targets:
+            job["targets"] = targets
+            if mode == "generate":
+                job["text"] = AT.sub("", text).strip()
+                if not job["text"]:
+                    return {"error": "到时要给对方说什么？"}
         for key, previous in mine.items():
             if previous == job:
                 return {"created": False, "id": key, "at": job["at"], "repeat": repeat}
@@ -186,12 +204,27 @@ class ScheduledTasks:
                            else build_private_conversation_context(**args))
                 context = replace(context, round_id=uuid4().hex)
                 text = await self.compose(job, context)
-                message = [{"type": "text", "data": {"text": text}}]
+                targets = job.get("targets", [])
+                if job["mode"] == "generate":
+                    # Only the original request can choose recipients, never a web page.
+                    text = AT.sub("", text).strip() or "到约好的时间啦。"
+                    prefix = " ".join(f"[at:{uid}]" for uid in targets)
+                    text = f"{prefix} {text}".strip()
                 mentions = []
+                if group and targets:
+                    mentions = list(targets)
+                    message = [{"type": segment.type, "data": segment.data}
+                               for segment in render_mentions(text)]
+                    text = mention_text(text)
+                else:
+                    message = [{"type": "text", "data": {"text": text}}]
                 if group and job["mention_me"]:
-                    mentions.append(owner)
+                    mentions.insert(0, owner)
+                    if message[0]["type"] == "text":
+                        message[0]["data"]["text"] = " " + message[0]["data"]["text"]
+                    else:
+                        message.insert(0, {"type": "text", "data": {"text": " "}})
                     message.insert(0, {"type": "at", "data": {"qq": owner}})
-                    message[-1]["data"]["text"] = " " + text
                     text = f"[提及用户 QQ:{owner}] " + text
                 # A send timeout does not imply QQ rejected the message.
                 if not self.reserve(key, job, now()):

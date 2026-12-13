@@ -592,7 +592,7 @@ async def test_custom_keywords_live_group_scope_and_restart(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("kind,content", [
     ("private", "[at:123456]"), ("group", "[at:all]"), ("group", "[at:200]"),
-    ("group", "[at:123456]" * 6), ("group", "开头[at:123456]\n\n[at:404]"),
+    ("group", "开头[at:123456]\n\n[at:404]"),
 ])
 async def test_invalid_inline_mention_does_not_ping_anyone(kind, content):
     from unittest.mock import AsyncMock
