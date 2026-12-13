@@ -56,7 +56,7 @@ async def test_fallback_preserves_full_api_response_after_trace_reload(content):
     )
 
     trace = LLMTraceStore(path=store.path).snapshot()["traces"][0]
-    assert "限制" in reply.content
+    assert reply.content == "刚刚没跟上，能再说一遍吗？"
     assert trace["fallback_reason"] == "model_call_limit"
     assert trace["response_text"] == (content or "")
     assert trace["raw_response"] == payload

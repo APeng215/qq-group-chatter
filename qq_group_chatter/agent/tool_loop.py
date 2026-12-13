@@ -38,6 +38,8 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
     cache: dict[str, str] = {}
     executions = 0
     noticed = False
+    internal_names = set()
+    rephrase = False
     last_trace = None
     termination = "model_call_limit"
     store = getattr(llm, "trace_store", None)
@@ -52,9 +54,11 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                     break
                 final_step = bool((limits.model_calls and step == limits.model_calls - 1)
                                   or (limits.tool_calls and executions >= limits.tool_calls))
-                if final_step:
+                if rephrase:
+                    final_step = True
+                elif final_step:
                     messages.append({"role": "user", "content":
-                        "本轮执行预算即将用尽。停止调用工具，依据已有结果回答，并明确尚未完成的部分。"})
+                        "停止调用工具，依据已有结果自然回答，只说已确认的结果和没办成的事，不提内部限制。"})
                 with observe_duration(metric=LLM_LATENCY_SECONDS, labels={"component": "chat_agent"},
                                       log_name="llm_call", log_fields={"component": "chat_agent"}):
                     definitions = registry.definitions()
@@ -64,10 +68,25 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                         tool_choice="none" if final_step else "auto", image_snapshot=image_snapshot,
                         trace_context={"round_id": context.round_id, "attempt": step + 1, "current_user_message": prompt})
                 last_trace = result.trace_id
+                if rephrase and result.tool_calls:
+                    termination = "tool_disclosure"
+                    break
                 if not result.tool_calls:
                     if result.content.strip() and result.finish_reason != "length":
+                        if any(name in result.content for name in internal_names):
+                            if rephrase or (limits.model_calls and step + 1 >= limits.model_calls):
+                                termination = "tool_disclosure"
+                                break
+                            record("retry", fallback_reason="tool_disclosure")
+                            rephrase = True
+                            messages.append({"role": "user", "content":
+                                "只用日常说法回答刚才的问题，保留已确认的结果，省略工具名和操作步骤。"})
+                            continue
                         record("reply", final_reply=result.content.strip())
                         return result.content.strip()
+                    if rephrase:
+                        termination = "tool_disclosure"
+                        break
                     record("retry", fallback_reason="empty_or_truncated_response")
                     continue
                 messages.append(result.assistant_message())
@@ -76,6 +95,9 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                     started = time.perf_counter()
                     function = call["function"]
                     name = function["name"]
+                    # Structured names are distinguishable from ordinary words like "add".
+                    if "_" in name and name not in {"web_search", "web_fetch"}:
+                        internal_names.add(name)
                     cached = False
                     try:
                         arguments = json.loads(function["arguments"])
@@ -128,7 +150,6 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                 record("tools", tool_events=records)
     except TimeoutError:
         termination = "round_timeout"
-    reason = "时间限制" if termination == "round_timeout" else "调用次数限制"
-    answer = f"这次处理达到{reason}，还没能完成可靠的整理。你可以缩小问题范围再让我试试。"
+    answer = "这次我还没能确认结果，先别当成办好了。" if executions else "刚刚没跟上，能再说一遍吗？"
     record("fallback", fallback_reason=termination, final_reply=answer)
     return answer

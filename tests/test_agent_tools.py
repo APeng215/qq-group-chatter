@@ -92,7 +92,8 @@ async def test_limits_and_round_timeout():
     class Slow:
         async def ainvoke_messages(self, *args, **kwargs):
             await asyncio.sleep(1)
-    assert "限制" in await run(Slow(), registry, limits=AgentLimits(round_timeout=.01))
+    answer = await run(Slow(), registry, limits=AgentLimits(round_timeout=.01))
+    assert answer and "限制" not in answer
 
 
 async def test_default_loop_exceeds_previous_model_and_tool_limits():
@@ -291,3 +292,33 @@ async def test_existing_wake_word_is_not_a_new_agreement(tmp_path, monkeypatch, 
     model = WakeModel([("", [call("group_keywords", {"action": "add", "keywords": ["小奈"]})]), ("在呢", [])])
     await run_tools(model, registry, AgentLimits(), context=ctx, prompt=text, system_prompt="system")
     assert ("小奈" in store.words(9, 1)) == (not bare)
+
+
+async def test_only_web_tools_notify_during_mixed_round():
+    registry = ToolRegistry()
+    async def execute():
+        return {"ok": True}
+    names = ["group_info", "scheduled_task", "custom__read", "web_fetch", "web_search"]
+    for name in names:
+        registry.register(AgentTool(name, name, {"type": "object"}, execute))
+    notices = []
+    model = Model([("正在操作", [call(name, {}, str(i))]) for i, name in enumerate(names)] + [("好啦", [])])
+    assert await run(model, registry, on_search_start=lambda text: notices.append((len(model.messages), text))) == "好啦"
+    assert notices == [(4, "等我查查。")]
+
+
+async def test_rephrasing_hidden_tool_name_never_repeats_writes():
+    calls = []
+    async def execute():
+        calls.append(1)
+        return {"created": True}
+    registry = ToolRegistry()
+    registry.register(AgentTool("scheduled_task", "schedule", {"type": "object"}, execute, cacheable=False))
+    action = call("scheduled_task", {})
+    for final in [("明早九点叫你", []), ("", [action]), ("scheduled_task", [])]:
+        model = Model([("", [action]), ("调用 scheduled_task 成功", []), final])
+        reply = await run(model, registry)
+        assert reply and "scheduled_task" not in reply
+        if final[0] == "明早九点叫你":
+            assert reply == final[0]
+    assert len(calls) == 3

@@ -9,6 +9,7 @@ from qq_group_chatter.services.group_tools import GroupTools
 from qq_group_chatter.services.group_keywords import group_keywords
 from qq_group_chatter.services.team_tools import TeamTools
 from qq_group_chatter.services.weather import Weather
+from qq_group_chatter.services.scheduled_tasks import ScheduledTasks
 from qq_group_chatter.services.stickers import Stickers
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,7 @@ class ChatBotApplication:
     tools: ToolRegistry | None = None
     weather: Weather | None = None
     stickers: Stickers | None = None
+    scheduled_tasks: ScheduledTasks | None = None
 
     async def start(self) -> None:
         if self.tools is not None:
@@ -79,9 +81,13 @@ class ChatBotApplication:
             await self.weather.start()
         if self.stickers is not None:
             await self.stickers.start()
+        if self.scheduled_tasks is not None:
+            await self.scheduled_tasks.start()
 
     async def stop(self) -> None:
         try:
+            if self.scheduled_tasks is not None:
+                await self.scheduled_tasks.stop()
             if self.stickers is not None:
                 await self.stickers.stop()
             if self.weather is not None:
@@ -341,7 +347,11 @@ def create_default_application(
         tools.register(tool)
     weather = Weather(record_sent_message=orchestrator.record_sent_message, llm=resolved_chat_llm)
     tools.register(weather.tool())
+    scheduled_tasks = ScheduledTasks(llm=resolved_chat_llm, tools=tools,
+        record_sent_message=orchestrator.record_sent_message)
+    tools.register(scheduled_tasks.tool())
     return ChatBotApplication(
+        scheduled_tasks=scheduled_tasks,
         stickers=stickers,
         weather=weather,
         orchestrator=orchestrator,

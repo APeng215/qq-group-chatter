@@ -1,0 +1,164 @@
+import asyncio
+from dataclasses import replace
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from qq_group_chatter.agent.deepseek_llm import ToolModelResponse
+from qq_group_chatter.agent.tools import AgentTool, ToolRegistry
+from qq_group_chatter.models import build_group_conversation_context, build_private_conversation_context
+from qq_group_chatter.services import scheduled_tasks as mod
+from qq_group_chatter.time_utils import LOCAL_TIMEZONE
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    state = SimpleNamespace(time=datetime(2026, 12, 31, 23, 59, tzinfo=LOCAL_TIMEZONE))
+    monkeypatch.setattr(mod, "now", lambda: state.time)
+    state.bot = AsyncMock()
+    state.bot.call_api.return_value = {"message_id": 42}
+    state.record = AsyncMock()
+    state.llm = AsyncMock(trace_store=None)
+    state.tools = ToolRegistry()
+    for name in ("group_info", "group_keywords", "weishu_summon", "custom__write", "web_search"):
+        state.tools.register(AgentTool(name, name, {"type": "object"}, AsyncMock(return_value={})))
+    state.make = lambda: mod.ScheduledTasks(path=tmp_path / "tasks.json", bot_provider=lambda _: state.bot,
+        tools=state.tools, llm=state.llm, record_sent_message=state.record)
+    state.tasks = state.make()
+    state.tools.register(state.tasks.tool())
+    args = dict(user_id=2, bot_user_id=3, nickname="A", message_id=4, timestamp=state.time.timestamp())
+    state.group = build_group_conversation_context(group_id=1, **args)
+    state.private = build_private_conversation_context(**args)
+    return state
+
+
+async def create(env, **args):
+    return await env.tools.call("scheduled_task", {"action": "create", "text": "开会啦", **args}, context=env.group)
+
+
+async def test_owner_scope_and_cancel(env):
+    result = await create(env, at="2027-01-01 09:00")
+    assert result["created"]
+    assert not (await create(env, at="2027-01-01 09:00"))["created"]
+    tasks = env.make()
+    for ctx in [env.private, replace(env.group, user_id="9"), replace(env.group, group_id="9"),
+                replace(env.group, bot_user_id="9")]:
+        assert not (await tasks.configure(action="list", context=ctx))["tasks"]
+        assert "error" in await tasks.configure(action="cancel", context=ctx, id=result["id"])
+    items = (await tasks.configure(action="list", context=env.group))["tasks"]
+    assert len(items) == 1 and "scope" not in items[0]
+    assert (await tasks.configure(action="cancel", context=env.group, id=result["id"]))["cancelled"]
+    assert not tasks.read()
+
+
+@pytest.mark.parametrize("args", [{}, {"at": "2026-12-31 23:00"}, {"at": "2027-02-30 08:00"},
+    {"delay_minutes": 0}, {"at": "2027-01-01 09:00", "delay_minutes": 10},
+    {"delay_minutes": 5, "group_id": 9}, {"delay_minutes": 1, "mode": "shell"}])
+async def test_reject_invalid_or_redirected_tasks(env, args):
+    assert "error" in await create(env, **args)
+    assert not env.tasks.path.exists()
+
+
+async def test_restart_and_deliver_once(env):
+    key = (await create(env, delay_minutes=1, mention_me=True))["id"]
+    tasks = env.make()
+    job = tasks.read()[key]
+    await tasks.deliver(key, job)
+    env.bot.call_api.assert_not_awaited()
+    env.time += timedelta(minutes=1)
+    await tasks.start()
+    try:
+        for _ in range(10):
+            await asyncio.sleep(0)
+            if env.record.await_count:
+                break
+    finally:
+        await tasks.stop()
+    await tasks.deliver(key, job)
+    env.bot.call_api.assert_awaited_once_with("send_group_msg", group_id=1, message=[
+        {"type": "at", "data": {"qq": "2"}}, {"type": "text", "data": {"text": " 开会啦"}}])
+    assert env.record.await_args.kwargs["mentioned_user_ids"] == ["2"]
+    assert env.record.await_args.kwargs["message_id"] == 42
+    assert not tasks.read() and not tasks.running and tasks.worker is None
+    env.llm.ainvoke_messages.assert_not_awaited()
+
+
+@pytest.mark.parametrize("repeat,days", [("daily", 1), ("weekly", 7)])
+async def test_private_recurrence_skips_stale_and_catches_up_once(env, repeat, days):
+    tasks = env.tasks
+    key = (await tasks.configure(action="create", context=env.private, text="[CQ:at,qq=all]",
+        at="2027-01-01 00:00", repeat=repeat, mention_me=True))["id"]
+    env.time += timedelta(minutes=1, hours=2)
+    await tasks.deliver(key, tasks.read()[key])
+    env.bot.call_api.assert_not_awaited()
+    env.time += timedelta(days=days*3, minutes=-90)
+    await tasks.deliver(key, tasks.read()[key])
+    env.bot.call_api.assert_awaited_once_with("send_private_msg", user_id=2,
+        message=[{"type": "text", "data": {"text": "[CQ:at,qq=all]"}}])
+    assert datetime.fromisoformat(tasks.read()[key]["at"]) == env.time + timedelta(days=days, minutes=-30)
+
+
+async def test_generated_task_uses_read_only_tools_at_due_time(env):
+    key = (await create(env, delay_minutes=1, mode="generate", text="查天气"))["id"]
+    env.llm.ainvoke_messages.assert_not_awaited()
+    env.llm.ainvoke_messages.return_value = ToolModelResponse("今天有雨", [], "", "stop", None)
+    env.time += timedelta(minutes=1)
+    await env.tasks.deliver(key, env.tasks.read()[key])
+    args = env.llm.ainvoke_messages.await_args
+    assert {tool["function"]["name"] for tool in args.kwargs["tools"]} == {"group_info", "web_search"}
+    assert "2027-01-01 00:00" in args.args[0][1]["content"]
+    assert env.record.await_args.kwargs["content"] == "今天有雨"
+
+
+async def test_cancel_during_generation(env):
+    key = (await create(env, delay_minutes=1, mode="generate"))["id"]
+    async def cancel(*args, **kwargs):
+        await env.tasks.configure(action="cancel", context=env.group, id=key)
+        return ToolModelResponse("已取消", [], "", "stop", None)
+    env.llm.ainvoke_messages.side_effect = cancel
+    env.time += timedelta(minutes=1)
+    await env.tasks.deliver(key, env.tasks.read()[key])
+    env.bot.call_api.assert_not_awaited()
+
+
+async def test_wait_for_reconnect_but_do_not_retry_ambiguous_send(env):
+    key = (await create(env, delay_minutes=1))["id"]
+    job = env.tasks.read()[key]
+    env.time += timedelta(minutes=1)
+    env.tasks.bot_provider = {}.__getitem__
+    await env.tasks.deliver(key, job)
+    assert key in env.tasks.read()
+    env.bot.call_api.side_effect = TimeoutError
+    await env.make().deliver(key, job)
+    assert not env.tasks.read()
+    env.record.assert_not_awaited()
+
+
+async def test_chat_schedules_then_delivers_without_announcing_tools(env):
+    import json
+    from qq_group_chatter.agent.chat_agent import ChatAgent
+    from qq_group_chatter.models import LongTermMemoryBundle
+
+    call = {"type": "function", "id": "task", "function": {"name": "scheduled_task",
+        "arguments": json.dumps({"action": "create", "at": "2027-01-01 09:00",
+            "text": "开会啦", "mention_me": True})}}
+    env.llm.ainvoke_messages.side_effect = [
+        ToolModelResponse("我来安排", [call], "", "tool_calls", None),
+        ToolModelResponse("scheduled_task 成功", [], "", "stop", None),
+        ToolModelResponse("明早九点叫你。", [], "", "stop", None),
+    ]
+    notices = []
+    reply = await ChatAgent(env.llm, tools=env.tools).generate_reply(
+        user_message="神奈，明天九点提醒我开会", context=env.group, short_term_messages=[],
+        long_term_memory=LongTermMemoryBundle([], []), on_search_start=notices.append)
+    assert reply.content == "明早九点叫你。" and not notices
+    assert env.llm.ainvoke_messages.await_args.kwargs["tool_choice"] == "none"
+    env.bot.call_api.assert_not_awaited()
+    (key, job), = env.tasks.read().items()
+    env.time += timedelta(hours=9, minutes=1)
+    await env.make().deliver(key, job)
+    env.bot.call_api.assert_awaited_once()
+    assert env.record.await_args.kwargs["content"] == "[提及用户 QQ:2] 开会啦"
+    assert not env.tasks.read()
