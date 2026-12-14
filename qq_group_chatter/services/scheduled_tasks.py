@@ -1,4 +1,4 @@
-"""User-owned scheduled replies, persisted separately from chat memory."""
+"""Conversation-scoped scheduled replies, persisted separately from chat memory."""
 from __future__ import annotations
 
 import asyncio
@@ -48,9 +48,11 @@ class ScheduledTasks:
             "at 是北京时间 YYYY-MM-DD HH:MM，delay_minutes 是从现在起几分钟，二选一。"
             "repeat 默认 once，daily 每天，weekly 每周。mode 默认 reminder（text 是到点原样发出的自然话语），"
             "generate 表示到时才创作或查询，text 写清独立任务和地点等必要条件。"
-            "群里提醒本人可用 mention_me=true。提醒其他群友时先确认身份，在 text 中写 [at:实际QQ号]，可多人，届时真实@。list 查看自己的待办，cancel 用 list 返回的 id 取消一条。",
+            "群里提醒本人可用 mention_me=true。提醒其他群友时先确认身份，在 text 中写 [at:实际QQ号]，可多人，届时真实@。"
+            "群内所有人共享任务，私聊独立。list 查看当前会话全部待办。update 修改、cancel 取消，均需 list 返回的 id。"
+            "update 只传要改的字段，默认保留原提醒对象。改对象用含新[at:QQ号]的 text，改为提醒当前发言者用 mention_me=true，取消所有提及用 mention_me=false。",
             {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["create", "list", "cancel"]},
+                "action": {"type": "string", "enum": ["create", "list", "update", "cancel"]},
                 "id": {"type": "string", "pattern": "^[a-f0-9]{12}$"},
                 "at": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$"},
                 "delay_minutes": {"type": "integer", "minimum": 1, "maximum": 525600},
@@ -73,59 +75,91 @@ class ScheduledTasks:
         os.replace(temp, self.path)
 
     async def configure(self, *, context, action, id=None, at=None, delay_minutes=None,
-                        repeat="once", mode="reminder", text="", mention_me=False):
+                        repeat=None, mode=None, text=None, mention_me=None):
         if not context or not context.bot_user_id or not context.user_id:
             return {"error": "missing_context"}
-        if context.conversation_type == "group" and not context.group_id:
+        group = context.group_id if context.conversation_type == "group" else None
+        if context.conversation_type == "group" and not group:
             return {"error": "missing_group"}
-        scope = [context.bot_user_id, context.group_id, context.user_id]
-        # Resolve before reading the file: another task can change it during the lookup.
-        targets = []
-        if action == "create" and AT.search(text):
-            if not context.group_id:
-                return {"error": "只能在群里@群友。"}
-            targets = list(dict.fromkeys(AT.findall(text)))
-            error = await mention_error(self.bot_provider(context.bot_user_id), context, text)
-            if error:
-                return {"error": error}
-            if context.user_id in targets:
-                mention_me = False
+        scope = [context.bot_user_id, group, context.user_id]
+        # Keep the third field as the original creator for existing reminders.
+        # In private chats it also identifies the destination.
         jobs = self.read()
-        mine = {key: job for key, job in jobs.items() if job["scope"] == scope}
+        visible = {key: job for key, job in jobs.items()
+                   if job["scope"] == scope or (group and job["scope"][:2] == scope[:2])}
         if action == "list":
-            return {"tasks": [dict(id=key, **{k: v for k, v in job.items() if k != "scope"})
-                              for key, job in sorted(mine.items(), key=lambda item: item[1]["at"])]}
+            return {"tasks": [dict(id=key, creator_user_id=job["scope"][2],
+                                   **{k: v for k, v in job.items() if k != "scope"})
+                              for key, job in sorted(visible.items(), key=lambda item: item[1]["at"])]}
+        if action in ("update", "cancel") and id not in visible:
+            return {"error": "not_found", "message": "没有找到这条待办，可能已经执行。"}
         if action == "cancel":
-            if id not in mine:
-                return {"error": "not_found", "message": "没有找到这条待办，可能已经执行。"}
             del jobs[id]
             self.write(jobs)
             return {"cancelled": True}
-        if not text.strip() or (at is None) == (delay_minutes is None):
+
+        old = visible[id] if action == "update" else None
+        job = old.copy() if old else dict(scope=scope, repeat="once", mode="reminder", mention_me=False)
+        if at is not None and delay_minutes is not None:
+            return {"error": "请只指定一个时间。"}
+        if at is not None or delay_minutes is not None:
+            try:
+                due = (datetime.strptime(at, TIME_FORMAT).replace(tzinfo=LOCAL_TIMEZONE) if at is not None
+                       else datetime.fromtimestamp(context.timestamp, LOCAL_TIMEZONE) + timedelta(minutes=delay_minutes))
+            except ValueError:
+                return {"error": "日期或时间无效，请确认。"}
+            if due <= now():
+                return {"error": "这个时间已经过去，请确认未来的时间。"}
+            job["at"] = due.isoformat(timespec="seconds")
+        if repeat is not None:
+            job["repeat"] = repeat
+        if mode is not None:
+            job["mode"] = mode
+        if text is not None:
+            job["text"] = text.strip()
+        if not job.get("text") or "at" not in job:
             return {"error": "请确认具体时间和要做的事。"}
-        current = now()
-        try:
-            due = (datetime.strptime(at, TIME_FORMAT).replace(tzinfo=LOCAL_TIMEZONE) if at is not None
-                   else datetime.fromtimestamp(context.timestamp, LOCAL_TIMEZONE) + timedelta(minutes=delay_minutes))
-        except ValueError:
-            return {"error": "日期或时间无效，请确认。"}
-        if due <= current:
-            return {"error": "这个时间已经过去，请确认未来的时间。"}
-        job = dict(scope=scope, at=due.isoformat(timespec="seconds"), repeat=repeat,
-                   mode=mode, text=text.strip(), mention_me=bool(context.group_id and mention_me))
+
+        targets = list(dict.fromkeys(AT.findall(text or "")))
         if targets:
-            job["targets"] = targets
-            if mode == "generate":
-                job["text"] = AT.sub("", text).strip()
-                if not job["text"]:
-                    return {"error": "到时要给对方说什么？"}
-        for key, previous in mine.items():
+            if not group:
+                return {"error": "只能在群里@群友。"}
+            error = await mention_error(self.bot_provider(context.bot_user_id), context, text)
+            if error:
+                return {"error": error}
+            # Other members may have changed this or another job during lookup.
+            jobs = self.read()
+            if old and jobs.get(id) != old:
+                return {"error": "任务已经变化，请重新查看。"}
+        if targets or mention_me is not None:
+            job.pop("targets", None)
+            job["mention_me"] = False
+            if not targets:
+                job["text"] = AT.sub("", job["text"]).strip()
+            if group and mention_me and context.user_id not in targets:
+                if job["scope"][2] == context.user_id:
+                    job["mention_me"] = True
+                else:
+                    targets.insert(0, context.user_id)
+            if targets:
+                job["targets"] = targets
+        if job["mode"] == "generate":
+            job["text"] = AT.sub("", job["text"]).strip()
+        if not job["text"]:
+            return {"error": "到时要给对方说什么？"}
+
+        if old:
+            if old != job:
+                jobs[id] = job
+                self.write(jobs)
+            return {"updated": old != job, "id": id, "at": job["at"], "repeat": job["repeat"]}
+        for key, previous in jobs.items():
             if previous == job:
-                return {"created": False, "id": key, "at": job["at"], "repeat": repeat}
+                return {"created": False, "id": key, "at": job["at"], "repeat": job["repeat"]}
         key = uuid4().hex[:12]
         jobs[key] = job
         self.write(jobs)
-        return {"created": True, "id": key, "at": job["at"], "repeat": repeat}
+        return {"created": True, "id": key, "at": job["at"], "repeat": job["repeat"]}
 
     async def start(self):
         if self.worker is None:
@@ -208,8 +242,11 @@ class ScheduledTasks:
                 if job["mode"] == "generate":
                     # Only the original request can choose recipients, never a web page.
                     text = AT.sub("", text).strip() or "到约好的时间啦。"
-                    prefix = " ".join(f"[at:{uid}]" for uid in targets)
-                    text = f"{prefix} {text}".strip()
+                # A text-only edit may omit the original inline tags.
+                inline = AT.findall(text)
+                prefix = " ".join(f"[at:{uid}]" for uid in targets if uid not in inline)
+                if prefix:
+                    text = f"{prefix} {text}"
                 mentions = []
                 if group and targets:
                     mentions = list(targets)

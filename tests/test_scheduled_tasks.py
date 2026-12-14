@@ -38,18 +38,20 @@ async def create(env, **args):
     return await env.tools.call("scheduled_task", {"action": "create", "text": "开会啦", **args}, context=env.group)
 
 
-async def test_owner_scope_and_cancel(env):
+async def test_shared_group_scope_and_cancel(env):
     result = await create(env, at="2027-01-01 09:00")
     assert result["created"]
     assert not (await create(env, at="2027-01-01 09:00"))["created"]
     tasks = env.make()
-    for ctx in [env.private, replace(env.group, user_id="9"), replace(env.group, group_id="9"),
+    other = replace(env.group, user_id="9")
+    for ctx in [env.private, replace(env.group, group_id="9"),
                 replace(env.group, bot_user_id="9")]:
         assert not (await tasks.configure(action="list", context=ctx))["tasks"]
         assert "error" in await tasks.configure(action="cancel", context=ctx, id=result["id"])
-    items = (await tasks.configure(action="list", context=env.group))["tasks"]
+    items = (await tasks.configure(action="list", context=other))["tasks"]
+    assert items[0]["creator_user_id"] == env.group.user_id
     assert len(items) == 1 and "scope" not in items[0]
-    assert (await tasks.configure(action="cancel", context=env.group, id=result["id"]))["cancelled"]
+    assert (await tasks.configure(action="cancel", context=other, id=result["id"]))["cancelled"]
     assert not tasks.read()
 
 
@@ -212,3 +214,66 @@ async def test_schedule_mentions_without_fixed_headcount(env):
     env.bot.call_api.return_value = [{"user_id": uid} for uid in ids]
     key = (await create(env, text=" ".join(f"[at:{uid}]" for uid in ids), delay_minutes=1))["id"]
     assert env.tasks.read()[key]["targets"] == ids
+
+
+async def test_group_member_reschedules_without_changing_creator_or_recipient(env):
+    other = replace(env.group, user_id="9")
+    key = (await create(env, delay_minutes=1, mention_me=True))["id"]
+    before = env.tasks.read()[key]
+    result = await env.tools.call("scheduled_task", {"action": "update", "id": key,
+        "at": "2027-01-01 12:00", "repeat": "daily", "text": "午饭时间"}, context=other)
+    assert result["updated"] and result["id"] == key
+    after = env.tasks.read()[key]
+    assert after["scope"] == before["scope"] and after["mention_me"]
+    env.time += timedelta(minutes=1)
+    await env.tasks.deliver(key, before)
+    env.bot.call_api.assert_not_awaited()
+    env.time += timedelta(hours=12)
+    await env.make().deliver(key, after)
+    assert env.record.await_args.kwargs["content"] == "[提及用户 QQ:2] 午饭时间"
+    assert env.tasks.read()[key]["at"] == "2027-01-02T12:00:00+08:00"
+
+
+async def test_another_member_can_edit_targets_or_keep_them(env):
+    env.bot.call_api.return_value = [{"user_id": 4}, {"user_id": 5}]
+    key = (await create(env, delay_minutes=1, text="[at:4] 吃饭"))["id"]
+    other = replace(env.group, user_id="9")
+    async def edit(**params):
+        return await env.tasks.configure(action="update", context=other, id=key, **params)
+    assert (await edit(text="开饭啦"))["updated"]
+    assert env.tasks.read()[key]["targets"] == ["4"]
+    assert "error" in await edit(text="[at:6] 吃饭")
+    assert env.tasks.read()[key]["targets"] == ["4"]
+    await edit(text="[at:5] 吃饭")
+    assert env.tasks.read()[key]["targets"] == ["5"]
+    await edit(mention_me=True)
+    assert env.tasks.read()[key]["targets"] == ["9"]
+    assert env.tasks.read()[key]["scope"][2] == "2"
+    await edit(mention_me=False)
+    assert "targets" not in env.tasks.read()[key]
+    assert env.tasks.read()[key]["text"] == "吃饭"
+
+
+async def test_no_cross_chat_edits_even_by_known_id(env):
+    private = (await env.tasks.configure(action="create", context=env.private, delay_minutes=10, text="私聊"))["id"]
+    group = (await create(env, delay_minutes=5))["id"]
+    before = env.tasks.read()
+    other = replace(env.private, user_id="9")
+    for key, ctx in [(private, env.group), (private, other), (group, env.private),
+                     (group, replace(env.group, group_id="8")), (group, replace(env.group, bot_user_id="8"))]:
+        assert "error" in await env.tasks.configure(action="update", context=ctx, id=key, text="新内容")
+        assert "error" in await env.tasks.configure(action="cancel", context=ctx, id=key)
+    assert (await env.tasks.configure(action="list", context=other))["tasks"] == []
+    assert env.tasks.read() == before
+
+
+async def test_concurrent_group_cancel_during_target_lookup_cannot_restore_task(env):
+    key = (await create(env, delay_minutes=1))["id"]
+    async def lookup(*args, **kwargs):
+        await env.tasks.configure(action="cancel", context=env.group, id=key)
+        return [{"user_id": 4}]
+    env.bot.call_api.side_effect = lookup
+    result = await env.tasks.configure(action="update", id=key,
+        context=replace(env.group, user_id="9"), text="[at:4] 吃饭")
+    assert "error" in result
+    assert not env.tasks.read()
