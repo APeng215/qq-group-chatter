@@ -277,3 +277,62 @@ async def test_concurrent_group_cancel_during_target_lookup_cannot_restore_task(
         context=replace(env.group, user_id="9"), text="[at:4] 吃饭")
     assert "error" in result
     assert not env.tasks.read()
+
+
+async def test_live_snapshot_beats_stale_memory_and_refreshes_per_model_step(env):
+    import json
+    from qq_group_chatter.agent.chat_agent import ChatAgent
+    from qq_group_chatter.models import LongTermMemoryBundle, LongTermMemoryRecord
+
+    noon = "2027-01-01 12:00"
+    meal = (await create(env, at=noon, text="提醒吃饭"))["id"]
+    clock = (await create(env, at=noon, text="中午报时", repeat="daily"))["id"]
+    await env.tasks.configure(action="create", context=env.private, at=noon, text="私人待办")
+    await env.tasks.configure(action="create", context=replace(env.group, group_id="8"), at=noon, text="另一群")
+    call = {"type": "function", "id": "change", "function": {"name": "scheduled_task",
+        "arguments": json.dumps({"action": "update", "id": clock, "at": "2027-01-01 13:00"})}}
+    states = []
+    async def respond(messages, **kwargs):
+        prompt = messages[1]["content"]
+        assert "每个整点都报时" in prompt and "私人待办" not in prompt and "另一群" not in prompt
+        assert "不能证明已执行" in messages[0]["content"]
+        states.append(json.loads(prompt.splitlines()[0].split("：", 1)[1])["scheduled_task"])
+        if len(states) == 1:
+            return ToolModelResponse("", [call], "", "tool_calls", None)
+        assert json.loads(messages[-1]["content"])["updated"]
+        return ToolModelResponse("报时改到下午一点啦。", [], "", "stop", None)
+    env.llm.ainvoke_messages.side_effect = respond
+    agent = ChatAgent(env.llm, tools=env.tools)
+    await agent.generate_reply(user_message="把中午报时移到下午一点，吃饭提醒别动",
+        context=replace(env.group, user_id="8"), short_term_messages=[],
+        long_term_memory=LongTermMemoryBundle([], [LongTermMemoryRecord(
+            id="old", content="每个整点都报时", metadata={})]))
+    assert len(states) == 2
+    before, after = [{j["id"]: j for j in s["pending"]} for s in states]
+    assert before[meal] == after[meal]
+    assert before[clock]["at"] == before[meal]["at"]
+    assert after[clock]["at"].startswith("2027-01-01T13:")
+    assert states[1]["next_at"] == after[meal]["at"]
+
+
+async def test_snapshot_distinguishes_unavailable_empty_and_recent_delivery(env):
+    tasks = env.tasks
+    assert tasks.snapshot(env.group)["pending"] == []
+    key = (await create(env, delay_minutes=1))["id"]
+    env.time += timedelta(minutes=1)
+    await tasks.deliver(key, tasks.read()[key])
+    state = tasks.snapshot(replace(env.group, user_id="9"))
+    assert state["recent_since_start"][0]["status"] == "sent"
+    assert state["next_at"] is None
+    assert not tasks.snapshot(env.private)["recent_since_start"]
+    assert not env.make().snapshot(env.group)["recent_since_start"]
+    tasks.path.write_text("{", encoding="utf8")
+    assert tasks.snapshot(env.group) == {"status": "unavailable"}
+
+
+async def test_snapshot_failed_send_never_claims_success(env):
+    key = (await create(env, delay_minutes=1))["id"]
+    env.time += timedelta(minutes=1)
+    env.bot.call_api.side_effect = TimeoutError
+    await env.tasks.deliver(key, env.tasks.read()[key])
+    assert env.tasks.snapshot(env.group)["recent_since_start"][0]["status"] == "send_unconfirmed"

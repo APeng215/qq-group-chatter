@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import json
 import os
 from dataclasses import replace
@@ -40,11 +41,12 @@ class ScheduledTasks:
                 self.read_tools.register(tools.tools[name])
         self.worker = None
         self.running = {}
+        self.recent = {}
         self.slots = asyncio.Semaphore(4)
 
     def tool(self):
         return AgentTool("scheduled_task",
-            "在当前会话安排未来发消息、提醒或到时回答问题。create 必填 text 和时间。"
+            "实际设置或修改报时、提醒、到时创作与查询。每条任务独立，按事项、对象和时间选 id。口头答应不能生效。create 必填 text 和时间。"
             "at 是北京时间 YYYY-MM-DD HH:MM，delay_minutes 是从现在起几分钟，二选一。"
             "repeat 默认 once，daily 每天，weekly 每周。mode 默认 reminder（text 是到点原样发出的自然话语），"
             "generate 表示到时才创作或查询，text 写清独立任务和地点等必要条件。"
@@ -61,7 +63,46 @@ class ScheduledTasks:
                 "text": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": r"\S"},
                 "mention_me": {"type": "boolean"}},
              "required": ["action"], "additionalProperties": False},
-            self.configure, requires_context=True, cacheable=False)
+            self.configure, requires_context=True, cacheable=False, snapshot=self.snapshot)
+
+    @staticmethod
+    def _scope_key(scope):
+        bot, group, creator = scope
+        return (bot, group, None if group else creator)
+
+    def _visible(self, jobs, scope):
+        key = self._scope_key(scope)
+        return {k: job for k, job in jobs.items() if self._scope_key(job["scope"]) == key}
+
+    @staticmethod
+    def _summary(key, job):
+        targets = list(job.get("targets", []))
+        if job["mention_me"]:
+            targets.insert(0, job["scope"][2])
+        return {"id": key, "at": job["at"], "repeat": job["repeat"], "mode": job["mode"],
+                "text": mention_text(job["text"]), "targets": targets, "creator_user_id": job["scope"][2]}
+
+    def snapshot(self, context):
+        if (not context or not context.bot_user_id or not context.user_id or
+                (context.conversation_type == "group" and not context.group_id)):
+            return {"status": "unavailable"}
+        scope = [context.bot_user_id, context.group_id if context.conversation_type == "group" else None,
+                 context.user_id]
+        try:
+            visible = self._visible(self.read(), scope)
+            pending = [self._summary(key, job) for key, job in
+                       sorted(visible.items(), key=lambda pair: pair[1]["at"])]
+            recent = list(self.recent.get(self._scope_key(scope), ()))
+            return {"status": "ok", "pending": pending, "next_at": pending[0]["at"] if pending else None,
+                    "recent_since_start": recent}
+        except Exception as exc:
+            record_error("scheduled_snapshot", exc)
+            return {"status": "unavailable"}
+
+    def _remember_delivery(self, key, job, due, status):
+        recent = self.recent.setdefault(self._scope_key(job["scope"]), deque(maxlen=5))
+        recent.append(dict(self._summary(key, job), at=due.isoformat(timespec="seconds"),
+                           observed_at=now().isoformat(timespec="seconds"), status=status))
 
     def read(self):
         if not self.path.exists():
@@ -85,8 +126,7 @@ class ScheduledTasks:
         # Keep the third field as the original creator for existing reminders.
         # In private chats it also identifies the destination.
         jobs = self.read()
-        visible = {key: job for key, job in jobs.items()
-                   if job["scope"] == scope or (group and job["scope"][:2] == scope[:2])}
+        visible = self._visible(jobs, scope)
         if action == "list":
             return {"tasks": [dict(id=key, creator_user_id=job["scope"][2],
                                    **{k: v for k, v in job.items() if k != "scope"})
@@ -225,7 +265,8 @@ class ScheduledTasks:
                 if interval:
                     due += interval * ((current - due) // interval)
                 if current - due > GRACE:
-                    self.reserve(key, job, current)
+                    if self.reserve(key, job, current):
+                        self._remember_delivery(key, job, due, "skipped_expired")
                     return
                 bot_id, group, owner = job["scope"]
                 try:
@@ -266,11 +307,16 @@ class ScheduledTasks:
                 # A send timeout does not imply QQ rejected the message.
                 if not self.reserve(key, job, now()):
                     return
-                async with asyncio.timeout(15):
-                    if group:
-                        result = await bot.call_api("send_group_msg", group_id=int(group), message=message)
-                    else:
-                        result = await bot.call_api("send_private_msg", user_id=int(owner), message=message)
+                try:
+                    async with asyncio.timeout(15):
+                        if group:
+                            result = await bot.call_api("send_group_msg", group_id=int(group), message=message)
+                        else:
+                            result = await bot.call_api("send_private_msg", user_id=int(owner), message=message)
+                except Exception:
+                    self._remember_delivery(key, job, due, "send_unconfirmed")
+                    raise
+                self._remember_delivery(key, job, due, "sent")
                 await self.record(context=context, content=text, mentioned_user_ids=mentions,
                     message_id=result.get("message_id") if isinstance(result, dict) else None)
             except Exception as exc:

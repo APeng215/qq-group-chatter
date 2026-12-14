@@ -911,3 +911,20 @@ def test_planner_system_prompt_describes_usage_updates_contract():
     assert "usage_updates" in PLANNER_SYSTEM_PROMPT
     assert "不要仅因为某条记忆出现在上下文里就加入 usage_updates" in PLANNER_SYSTEM_PROMPT
     assert "明显依赖、应用或确认" in PLANNER_SYSTEM_PROMPT
+
+
+async def test_model_separates_operational_intent_from_stable_preference():
+    import json
+    llm = FakePlannerLLM(json.dumps({"operations": [
+        {"action": "update", "scope": "conversation", "kind": "conversation_rule",
+         "basis": "request", "content": "每个整点报时", "target_id": "mem-conv-1", "confidence": 1},
+        {"action": "add", "scope": "conversation", "kind": "conversation_rule",
+         "basis": "runtime", "content": "已经安排报时", "confidence": 1},
+        {"action": "add", "scope": "user", "kind": "preference",
+         "basis": "durable", "content": "喜欢早起", "confidence": 1}]}))
+    plan = await LongTermMemoryPlanner(llm=llm).plan(user_message="我喜欢早起，每个整点报时",
+        context=context(), user_memories=[], conversation_memories=conversation_records(),
+        assistant_reply="好，已经安排好了。")
+    assert [op.content for op in plan.operations] == ["喜欢早起"]
+    assert len(llm.prompts) == 1
+    assert "纯操作请求返回空" in PLANNER_SYSTEM_PROMPT

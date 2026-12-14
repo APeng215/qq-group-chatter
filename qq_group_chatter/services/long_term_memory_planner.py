@@ -441,6 +441,9 @@ def _parse_operation(
     if not isinstance(item, dict):
         return None
 
+    # The planner classifies each candidate in its existing single model call.
+    if item.get("basis", "durable") != "durable":
+        return None
     action = str(item.get("action", "")).strip().lower()
     scope = str(item.get("scope", "")).strip().lower()
     kind = str(item.get("kind", "")).strip().lower()
