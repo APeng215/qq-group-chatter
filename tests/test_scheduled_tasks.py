@@ -336,3 +336,21 @@ async def test_snapshot_failed_send_never_claims_success(env):
     env.bot.call_api.side_effect = TimeoutError
     await env.tasks.deliver(key, env.tasks.read()[key])
     assert env.tasks.snapshot(env.group)["recent_since_start"][0]["status"] == "send_unconfirmed"
+
+
+async def test_delivery_events_link_to_creation_without_body(env, caplog):
+    import json
+    from qq_group_chatter.observability import case_context
+
+    caplog.set_level("INFO", logger="qq_group_chatter")
+    with case_context(round_id="creation"):
+        key = (await create(env, delay_minutes=1))["id"]
+    env.time += timedelta(minutes=1)
+    await env.tasks.deliver(key, env.tasks.read()[key])
+    rows = [json.loads(r.message) for r in caplog.records if getattr(r, "case_event", False)]
+    related = [r for r in rows if r.get("task_id") == key]
+    assert [r["event"] for r in related] == ["task_changed", "task_started", "task_reserved", "task_delivery"]
+    assert related[0]["round_id"] == "creation"
+    assert {r["round_id"] for r in related[1:]} == {env.record.await_args.kwargs["context"].round_id}
+    assert related[-1]["result"] == "sent"
+    assert "开会啦" not in caplog.text

@@ -347,6 +347,20 @@ python -c "from qq_group_chatter.app import create_default_mem0_client; c=create
 
 ## 日志
 
+在项目根目录运行 `scripts/inspect_case.py` 查询 `logs/cases.jsonl` 和轮换文件。按北京时间筛选，含起始时间、不含结束时间。默认返回最后 100 条事件，`--limit 0` 显示全部。自定义日志目录可传 `--dir`。
+
+```powershell
+python scripts/inspect_case.py --since "2026-12-15 00:45" --until "2026-12-15 00:55"
+python scripts/inspect_case.py --round <round_id>
+python scripts/inspect_case.py --task <task_id>
+python scripts/inspect_case.py --trace <trace_id>
+python scripts/inspect_case.py --errors
+```
+
+按 `--conversation` 可指定会话哈希。任务、模型追踪和错误查询会带出筛选范围内的关联轮次。`run_id` 区分进程，`round_id` 串联消息、模型、工具、回复和后台记忆，`task_id` 跨轮次关联任务变更和投递。排查漏报时先看 `task_changed` 是否写入，再查 `task_reserved` 和 `task_delivery`。预留后可能尚未发送，`sent` 仅表示 OneBot 调用成功，`send_unconfirmed` 表示发送结果未知。
+
+事件日志沿用文件日志开关、级别和轮换配置，完整事件需项目及文件级别均允许 INFO。只记录标识哈希、状态、数量等诊断信息。查询脚本不打开原始 LLM trace。
+
 默认文件日志写入：
 
 ```text

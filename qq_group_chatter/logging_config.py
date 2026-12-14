@@ -73,6 +73,13 @@ def configure_loguru_logging(
     if resolved_file_config.enabled:
         resolved_file_config.path.parent.mkdir(parents=True, exist_ok=True)
         logger.add(
+            resolved_file_config.path.with_name("cases.jsonl"),
+            level=resolved_file_config.level, diagnose=False, format="{message}",
+            filter=lambda record: record["extra"].get("case_event") is True,
+            rotation=resolved_file_config.rotation, retention=resolved_file_config.retention,
+            encoding="utf-8", enqueue=True,
+        )
+        logger.add(
             resolved_file_config.path,
             level=0,
             diagnose=False,
@@ -173,7 +180,7 @@ class _ProjectLoguruHandler(logging.Handler):
             frame = frame.f_back
             depth += 1
 
-        self._logger.bind(qq_group_chatter_project=True).opt(
+        self._logger.bind(qq_group_chatter_project=True, case_event=getattr(record, "case_event", False)).opt(
             depth=depth,
             exception=record.exc_info,
         ).log(level, record.getMessage())

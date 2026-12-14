@@ -10,7 +10,7 @@ from typing import Any
 
 from qq_group_chatter.agent.tools import ToolRegistry, setting
 from qq_group_chatter.models import StickerReply
-from qq_group_chatter.observability import LLM_LATENCY_SECONDS, observe_duration
+from qq_group_chatter.observability import LLM_LATENCY_SECONDS, observe_duration, log_event
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,8 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
     store = getattr(llm, "trace_store", None)
     bare_call = getattr(context, "keyword_only", False)
     def record(action, **kwargs):
+        log_event("agent_decision", decision=action, trace_id=last_trace, executions=executions,
+                  reason=kwargs.get("fallback_reason"))
         if store is not None and last_trace:
             store.record_result(trace_id=last_trace, parsed_action=action, **kwargs)
     try:
@@ -76,6 +78,12 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                         tool_choice="none" if final_step else "auto", image_snapshot=image_snapshot,
                         trace_context={"round_id": context.round_id, "attempt": step + 1, "current_user_message": prompt})
                 last_trace = result.trace_id
+                schedule = snapshots.get("scheduled_task", {})
+                log_event("model_response", trace_id=last_trace, attempt=step + 1,
+                          finish=result.finish_reason, tool_count=len(result.tool_calls),
+                          tool_choice="none" if final_step else "auto",
+                          schedule_status=schedule.get("status"), next_at=schedule.get("next_at"),
+                          pending_count=len(schedule["pending"]) if "pending" in schedule else None)
                 if rephrase and result.tool_calls:
                     termination = "tool_disclosure"
                     break
@@ -99,14 +107,17 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                     continue
                 messages.append(result.assistant_message())
                 records = []
-                for call in result.tool_calls:
+                for index, call in enumerate(result.tool_calls, 1):
                     started = time.perf_counter()
                     function = call["function"]
                     name = function["name"]
                     # Structured names are distinguishable from ordinary words like "add".
                     if "_" in name and name not in {"web_search", "web_fetch"}:
                         internal_names.add(name)
+                    tool = name if name in registry.tools else "unknown"
+                    fields = dict(trace_id=last_trace, tool=tool, index=index, attempt=step + 1)
                     cached = False
+                    outcome = "rejected"
                     try:
                         arguments = json.loads(function["arguments"])
                         if not isinstance(arguments, dict):
@@ -119,10 +130,14 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                         elif key in cache:
                             output = cache[key]
                             cached = True
+                            outcome = "cached"
                         elif final_step or (limits.tool_calls and executions >= limits.tool_calls):
                             output = json.dumps({"error": "tool_call_limit", "message": "Stop using tools and answer with available evidence"})
                         else:
                             executions += 1
+                            if name == "scheduled_task" and arguments.get("action") in ("list", "create", "update", "cancel"):
+                                fields["action"] = arguments["action"]
+                            log_event("tool_started", **fields)
                             if name in {"web_search", "web_fetch"} and not noticed:
                                 noticed = True
                                 if on_search_start:
@@ -134,11 +149,18 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                                         pass
                             async with asyncio.timeout(limits.tool_timeout):
                                 value = await registry.call(name, arguments, context=context)
+                            outcome = "error" if isinstance(value, dict) and "error" in value else "returned"
+                            if outcome == "error" and value["error"] in ("invalid_arguments", "unknown_tool"):
+                                fields["reason"] = value["error"]
                             if isinstance(value, StickerReply):
+                                log_event("tool_finished", **fields, result="sticker",
+                                          duration_ms=round((time.perf_counter()-started)*1000, 3))
                                 record("reply", final_reply=value.caption + "[表情包]")
                                 return value
                             if name == "sticker_react" and (value == {"available": False} or
                                     value.get("message") == "Tool execution failed") and arguments.get("fallback"):
+                                log_event("tool_finished", **fields, result="sticker_fallback",
+                                          duration_ms=round((time.perf_counter()-started)*1000, 3))
                                 record("reply", final_reply=arguments["fallback"])
                                 return arguments["fallback"]
                             output = json.dumps(value, ensure_ascii=False, default=str)
@@ -147,10 +169,15 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                     except (ValueError, TypeError):
                         output = json.dumps({"error": "invalid_arguments", "message": "Provide a JSON object matching the tool schema"})
                     except TimeoutError:
+                        outcome = "timeout"
                         if name == "sticker_react" and arguments.get("fallback"):
+                            log_event("tool_finished", **fields, result=outcome,
+                                      duration_ms=round((time.perf_counter()-started)*1000, 3))
                             record("reply", final_reply=arguments["fallback"], fallback_reason="sticker_timeout")
                             return arguments["fallback"]
                         output = json.dumps({"error": "tool_timeout"})
+                    log_event("tool_finished", **fields, result=outcome,
+                              duration_ms=round((time.perf_counter()-started)*1000, 3))
                     messages.append({"role": "tool", "tool_call_id": call["id"], "content": output})
                     records.append({"tool_call_id": call["id"], "name": name,
                         "arguments": function["arguments"], "result": output, "cached": cached,

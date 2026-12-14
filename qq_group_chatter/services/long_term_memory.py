@@ -5,9 +5,10 @@ import math
 import re
 from dataclasses import replace
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, get_args
 
 from qq_group_chatter.models import (
+    MemoryKind, MemoryScope, MemoryMergeAction,
     ChatMessage,
     ConversationArchiveRecord,
     ConversationContext,
@@ -29,6 +30,8 @@ from qq_group_chatter.observability import (
     MEMORY_DUPLICATE_SKIPS_TOTAL,
     MEMORY_INGESTION_QUEUE_SIZE,
     conversation_log_fields,
+    case_context,
+    log_event,
     observe_duration,
     record_error,
 )
@@ -158,7 +161,10 @@ class LongTermMemoryService:
             try:
                 if job is None:
                     return
-                notice = await self._process_job(job)
+                with case_context(**conversation_log_fields(job.context)):
+                    log_event("memory_started", queue_size=self._queue.qsize())
+                    notice = await self._process_job(job)
+                    log_event("memory_finished", result="warning" if notice else "ok")
                 if notice is not None and job.on_error_notice is not None:
                     try:
                         result = job.on_error_notice(notice)
@@ -167,7 +173,8 @@ class LongTermMemoryService:
                     except Exception as exc:
                         record_error("memory_error_notice", exc)
             except Exception as exc:
-                record_error("long_term_memory_worker", exc)
+                with case_context(**conversation_log_fields(job.context)):
+                    record_error("long_term_memory_worker", exc)
             finally:
                 job = None  # Release the last image snapshot while waiting for the next job.
                 self._queue.task_done()
@@ -228,6 +235,7 @@ class LongTermMemoryService:
             global_memories=list(existing_memories.global_memories),
         )
         planned_operations, usage_updates = _split_plan_result(plan_result)
+        log_event("memory_plan", operations=len(planned_operations), usage_updates=len(usage_updates))
         mutated_memory_ids: set[str] = set()
         for operation in planned_operations:
             if not self._is_valid_operation(operation):
@@ -254,6 +262,14 @@ class LongTermMemoryService:
         )
         return first_notice
 
+    @staticmethod
+    def _candidate_result(operation, result):
+        scope = operation.scope if operation.scope in get_args(MemoryScope) else "unknown"
+        kind = operation.kind if operation.kind in get_args(MemoryKind) else "unknown"
+        action = operation.action if operation.action in get_args(MemoryMergeAction) else "unknown"
+        MEMORY_CANDIDATES_TOTAL.labels(scope=scope, kind=kind, result=result).inc()
+        log_event("memory_operation", action=action, scope=scope, kind=kind, result=result)
+
     async def _ingest_operation(
         self,
         operation: LongTermMemoryOperation,
@@ -267,11 +283,7 @@ class LongTermMemoryService:
             for marker in ("data:image/", "base64://", ".mem0/images/", ".mem0\\images\\", "/api/images?resource_id=")
         )
         if not self._is_valid_operation(operation) or contains_image_reference:
-            MEMORY_CANDIDATES_TOTAL.labels(
-                scope=operation.scope,
-                kind=operation.kind,
-                result="validation_skip",
-            ).inc()
+            self._candidate_result(operation, "validation_skip")
             return None
 
         scope_records = self._existing_records_for_scope(operation.scope, existing_memories) or []
@@ -284,19 +296,11 @@ class LongTermMemoryService:
             operation,
             job,
         ) and not _operation_targets_existing_owner(operation, scope_records, job.context):
-            MEMORY_CANDIDATES_TOTAL.labels(
-                scope=operation.scope,
-                kind=operation.kind,
-                result="validation_skip",
-            ).inc()
+            self._candidate_result(operation, "validation_skip")
             return None
 
         if operation.action == "skip":
-            MEMORY_CANDIDATES_TOTAL.labels(
-                scope=operation.scope,
-                kind=operation.kind,
-                result="planner_skip",
-            ).inc()
+            self._candidate_result(operation, "planner_skip")
             return None
 
         target_id = self._target_memory_id(operation, job.context)
@@ -308,11 +312,7 @@ class LongTermMemoryService:
         existing = [record.content for record in existing_records]
         if operation.action == "add" and self._is_duplicate(operation.content, existing):
             MEMORY_DUPLICATE_SKIPS_TOTAL.labels(scope=operation.scope).inc()
-            MEMORY_CANDIDATES_TOTAL.labels(
-                scope=operation.scope,
-                kind=operation.kind,
-                result="duplicate_skip",
-            ).inc()
+            self._candidate_result(operation, "duplicate_skip")
             return None
 
         if operation.action == "delete":
@@ -321,17 +321,9 @@ class LongTermMemoryService:
                 notice = await self._delete_memory(target_record.id, operation.scope)
                 if notice is not None:
                     return notice
-                MEMORY_CANDIDATES_TOTAL.labels(
-                    scope=operation.scope,
-                    kind=operation.kind,
-                    result="delete",
-                ).inc()
+                self._candidate_result(operation, "delete")
             else:
-                MEMORY_CANDIDATES_TOTAL.labels(
-                    scope=operation.scope,
-                    kind=operation.kind,
-                    result="validation_skip",
-                ).inc()
+                self._candidate_result(operation, "validation_skip")
             return None
 
         if operation.action == "update":
@@ -344,11 +336,7 @@ class LongTermMemoryService:
                 if prune_notice is not None:
                     return prune_notice
             else:
-                MEMORY_CANDIDATES_TOTAL.labels(
-                    scope=operation.scope,
-                    kind=operation.kind,
-                    result="validation_skip",
-                ).inc()
+                self._candidate_result(operation, "validation_skip")
             return None
 
         notice = await self._add_memory(operation.content, target_id, operation, job)
@@ -395,11 +383,7 @@ class LongTermMemoryService:
                     infer=False,
                 )
             MEM0_ADD_TOTAL.labels(scope=operation.scope, result="success").inc()
-            MEMORY_CANDIDATES_TOTAL.labels(
-                scope=operation.scope,
-                kind=operation.kind,
-                result="add",
-            ).inc()
+            self._candidate_result(operation, "add")
         except Exception as exc:
             MEM0_ADD_TOTAL.labels(scope=operation.scope, result="error").inc()
             record_error("mem0_add", exc)
@@ -435,11 +419,7 @@ class LongTermMemoryService:
                 content,
                 metadata=metadata,
             )
-            MEMORY_CANDIDATES_TOTAL.labels(
-                scope=operation.scope,
-                kind=operation.kind,
-                result="update",
-            ).inc()
+            self._candidate_result(operation, "update")
         except Exception as exc:
             record_error("mem0_update", exc)
             return _visible_memory_error("mem0_update", exc)

@@ -23,6 +23,7 @@ from qq_group_chatter.observability import (
     MESSAGES_TOTAL,
     RESPONSE_LATENCY_SECONDS,
     conversation_log_fields,
+    log_event,
     observe_duration,
     record_error,
 )
@@ -156,7 +157,7 @@ class ChatOrchestrator:
             ).inc()
             return None
 
-        context = replace(await self.resolve_context(context), round_id=uuid4().hex)
+        context = replace(await self.resolve_context(context), round_id=context.round_id or uuid4().hex)
         with observe_duration(
             metric=RESPONSE_LATENCY_SECONDS,
             log_name="message_handled",
@@ -189,6 +190,11 @@ class ChatOrchestrator:
                     content,
                     context,
                 )
+                log_event("context_ready", short_term=len(short_term_messages), archive=len(conversation_archive),
+                          user_memories=len(long_term_memory.user_memories),
+                          conversation_memories=len(long_term_memory.conversation_memories),
+                          global_memories=len(long_term_memory.global_memories),
+                          memory_warning=bool(memory_warning))
                 decision = await self._chat_agent.generate_reply(
                     **({"on_search_start": on_search_start} if getattr(self._chat_agent, "tools", None) is not None else {}),
                     user_message=content,
@@ -343,6 +349,7 @@ class ChatOrchestrator:
                     ),
                 )
             )
+            log_event("memory_enqueued")
         except Exception as exc:
             record_error("long_term_memory_enqueue", exc)
             return await self._generate_error_notice(

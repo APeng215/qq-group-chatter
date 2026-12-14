@@ -13,7 +13,7 @@ from uuid import uuid4
 from qq_group_chatter.agent.tool_loop import AgentLimits, run_tools
 from qq_group_chatter.agent.tools import AgentTool, ToolRegistry, setting
 from qq_group_chatter.models import build_group_conversation_context, build_private_conversation_context
-from qq_group_chatter.observability import record_error
+from qq_group_chatter.observability import case_context, hash_identifier, log_event, record_error
 from qq_group_chatter.prompt_loader import load_prompt
 from qq_group_chatter.services.group_tools import _get_bot
 from qq_group_chatter.services.mentions import AT, mention_error, mention_text, render_mentions
@@ -41,6 +41,7 @@ class ScheduledTasks:
                 self.read_tools.register(tools.tools[name])
         self.worker = None
         self.running = {}
+        self.waiting = set()
         self.recent = {}
         self.slots = asyncio.Semaphore(4)
 
@@ -100,6 +101,7 @@ class ScheduledTasks:
             return {"status": "unavailable"}
 
     def _remember_delivery(self, key, job, due, status):
+        log_event("task_delivery", due=due.isoformat(), result=status)
         recent = self.recent.setdefault(self._scope_key(job["scope"]), deque(maxlen=5))
         recent.append(dict(self._summary(key, job), at=due.isoformat(timespec="seconds"),
                            observed_at=now().isoformat(timespec="seconds"), status=status))
@@ -117,39 +119,45 @@ class ScheduledTasks:
 
     async def configure(self, *, context, action, id=None, at=None, delay_minutes=None,
                         repeat=None, mode=None, text=None, mention_me=None):
+        def reject(reason, error, **extra):
+            log_event("task_rejected", reason=reason)
+            return {"error": error, **extra}
+
         if not context or not context.bot_user_id or not context.user_id:
-            return {"error": "missing_context"}
+            return reject("missing_context", "missing_context")
         group = context.group_id if context.conversation_type == "group" else None
         if context.conversation_type == "group" and not group:
-            return {"error": "missing_group"}
+            return reject("missing_group", "missing_group")
         scope = [context.bot_user_id, group, context.user_id]
         # Keep the third field as the original creator for existing reminders.
         # In private chats it also identifies the destination.
         jobs = self.read()
         visible = self._visible(jobs, scope)
         if action == "list":
+            log_event("task_list", count=len(visible))
             return {"tasks": [dict(id=key, creator_user_id=job["scope"][2],
                                    **{k: v for k, v in job.items() if k != "scope"})
                               for key, job in sorted(visible.items(), key=lambda item: item[1]["at"])]}
         if action in ("update", "cancel") and id not in visible:
-            return {"error": "not_found", "message": "没有找到这条待办，可能已经执行。"}
+            return reject("not_found", "not_found", message="没有找到这条待办，可能已经执行。")
         if action == "cancel":
             del jobs[id]
             self.write(jobs)
+            log_event("task_changed", action="cancel", task_id=id, previous_at=visible[id]["at"])
             return {"cancelled": True}
 
         old = visible[id] if action == "update" else None
         job = old.copy() if old else dict(scope=scope, repeat="once", mode="reminder", mention_me=False)
         if at is not None and delay_minutes is not None:
-            return {"error": "请只指定一个时间。"}
+            return reject("conflicting_times", "请只指定一个时间。")
         if at is not None or delay_minutes is not None:
             try:
                 due = (datetime.strptime(at, TIME_FORMAT).replace(tzinfo=LOCAL_TIMEZONE) if at is not None
                        else datetime.fromtimestamp(context.timestamp, LOCAL_TIMEZONE) + timedelta(minutes=delay_minutes))
             except ValueError:
-                return {"error": "日期或时间无效，请确认。"}
+                return reject("invalid_time", "日期或时间无效，请确认。")
             if due <= now():
-                return {"error": "这个时间已经过去，请确认未来的时间。"}
+                return reject("past_time", "这个时间已经过去，请确认未来的时间。")
             job["at"] = due.isoformat(timespec="seconds")
         if repeat is not None:
             job["repeat"] = repeat
@@ -158,19 +166,19 @@ class ScheduledTasks:
         if text is not None:
             job["text"] = text.strip()
         if not job.get("text") or "at" not in job:
-            return {"error": "请确认具体时间和要做的事。"}
+            return reject("missing_time_or_text", "请确认具体时间和要做的事。")
 
         targets = list(dict.fromkeys(AT.findall(text or "")))
         if targets:
             if not group:
-                return {"error": "只能在群里@群友。"}
+                return reject("private_mention", "只能在群里@群友。")
             error = await mention_error(self.bot_provider(context.bot_user_id), context, text)
             if error:
-                return {"error": error}
+                return reject("mention_lookup", error)
             # Other members may have changed this or another job during lookup.
             jobs = self.read()
             if old and jobs.get(id) != old:
-                return {"error": "任务已经变化，请重新查看。"}
+                return reject("changed", "任务已经变化，请重新查看。")
         if targets or mention_me is not None:
             job.pop("targets", None)
             job["mention_me"] = False
@@ -186,19 +194,25 @@ class ScheduledTasks:
         if job["mode"] == "generate":
             job["text"] = AT.sub("", job["text"]).strip()
         if not job["text"]:
-            return {"error": "到时要给对方说什么？"}
+            return reject("empty_text", "到时要给对方说什么？")
 
         if old:
             if old != job:
                 jobs[id] = job
                 self.write(jobs)
+            log_event("task_changed", action="update", task_id=id, previous_at=old["at"],
+                      at=job["at"], repeat=job["repeat"], changed=old != job,
+                      changed_fields=sorted(k for k in old.keys() | job.keys() if old.get(k) != job.get(k)))
             return {"updated": old != job, "id": id, "at": job["at"], "repeat": job["repeat"]}
         for key, previous in jobs.items():
             if previous == job:
+                log_event("task_changed", action="create", task_id=key, changed=False, at=job["at"])
                 return {"created": False, "id": key, "at": job["at"], "repeat": job["repeat"]}
         key = uuid4().hex[:12]
         jobs[key] = job
         self.write(jobs)
+        log_event("task_changed", action="create", task_id=key, changed=True, at=job["at"],
+                  repeat=job["repeat"], mode=job["mode"], targets=len(job.get("targets", [])) + int(job["mention_me"]))
         return {"created": True, "id": key, "at": job["at"], "repeat": job["repeat"]}
 
     async def start(self):
@@ -216,10 +230,18 @@ class ScheduledTasks:
         self.running.clear()
 
     async def run(self):
+        initial = True
         while True:
             try:
                 current = now()
-                for key, job in self.read().items():
+                jobs = self.read()
+                if initial:
+                    initial = False
+                    for key, job in jobs.items():
+                        log_event("task_loaded", task_id=key, at=job["at"], mode=job["mode"],
+                                  repeat=job["repeat"], **self._log_scope(job))
+                self.waiting.intersection_update(jobs)
+                for key, job in jobs.items():
                     if key not in self.running and datetime.fromisoformat(job["at"]) <= current:
                         task = asyncio.create_task(self.deliver(key, job))
                         self.running[key] = task
@@ -241,6 +263,7 @@ class ScheduledTasks:
         else:
             del jobs[key]
         self.write(jobs)
+        log_event("task_reserved", next_at=jobs[key]["at"] if interval else None)
         return True
 
     async def compose(self, job, context):
@@ -254,7 +277,17 @@ class ScheduledTasks:
             record_error("scheduled_compose", exc)
             return "到约好的时间啦，不过这次我没能准备好答案。"
 
+    @staticmethod
+    def _log_scope(job):
+        bot_id, group, owner = job["scope"]
+        conversation = f"qq_group:{group}" if group else f"qq_private:{owner}"
+        return dict(conversation_id_hash=hash_identifier(conversation), bot_id_hash=hash_identifier(bot_id))
+
     async def deliver(self, key, job):
+        with case_context(round_id=uuid4().hex, task_id=key, source="scheduler", **self._log_scope(job)) as fields:
+            await self._deliver(key, job, fields["round_id"])
+
+    async def _deliver(self, key, job, round_id):
         async with self.slots:
             try:
                 current = now()
@@ -272,12 +305,18 @@ class ScheduledTasks:
                 try:
                     bot = self.bot_provider(bot_id)
                 except KeyError:
-                    return  # OneBot has not reconnected yet.
+                    if key not in self.waiting:
+                        log_event("task_waiting_for_bot", due=due.isoformat())
+                        self.waiting.add(key)
+                    return
+                self.waiting.discard(key)
+                log_event("task_started", due=due.isoformat(), mode=job["mode"],
+                          delay_seconds=round((current - due).total_seconds(), 2))
                 args = dict(user_id=owner, bot_user_id=bot_id, nickname=None,
                             message_id="", timestamp=current.timestamp())
                 context = (build_group_conversation_context(group_id=group, **args) if group
                            else build_private_conversation_context(**args))
-                context = replace(context, round_id=uuid4().hex)
+                context = replace(context, round_id=round_id)
                 text = await self.compose(job, context)
                 targets = job.get("targets", [])
                 if job["mode"] == "generate":
@@ -306,6 +345,7 @@ class ScheduledTasks:
                     text = f"[提及用户 QQ:{owner}] " + text
                 # A send timeout does not imply QQ rejected the message.
                 if not self.reserve(key, job, now()):
+                    log_event("task_delivery", result="changed_or_cancelled")
                     return
                 try:
                     async with asyncio.timeout(15):
@@ -316,7 +356,9 @@ class ScheduledTasks:
                 except Exception:
                     self._remember_delivery(key, job, due, "send_unconfirmed")
                     raise
-                self._remember_delivery(key, job, due, "sent")
+                with case_context(sent_id_hash=hash_identifier(result.get("message_id") if isinstance(result, dict) else None),
+                                  mentions=len(mentions)):
+                    self._remember_delivery(key, job, due, "sent")
                 await self.record(context=context, content=text, mentioned_user_ids=mentions,
                     message_id=result.get("message_id") if isinstance(result, dict) else None)
             except Exception as exc:

@@ -4,11 +4,12 @@ import asyncio
 import re
 from contextlib import nullcontext
 from dataclasses import replace
-from time import time
+from time import time, perf_counter
+from uuid import uuid4
 from qq_group_chatter.services.mentions import AT, mention_error, mention_text, render_mentions
 from qq_group_chatter.services.group_keywords import KEYWORD_ENABLED as CHAT_KEYWORD_TRIGGER_ENABLED, group_keywords
 from qq_group_chatter.models import PendingAssistantReply, ImageAttachment, QuotedMessage
-from qq_group_chatter.observability import record_error
+from qq_group_chatter.observability import case_context, conversation_log_fields, hash_identifier, log_event, record_error
 from qq_group_chatter.orchestrator import ChatOrchestrator
 
 
@@ -49,10 +50,27 @@ async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: Cha
     context = _context_from_event(event)
     if context is None:
         return
+    context = replace(context, round_id=uuid4().hex)
+    with case_context(**conversation_log_fields(context)):
+        start = perf_counter()
+        try:
+            await _route_message(bot, event, context, text, orchestrator)
+        except Exception as exc:
+            log_event("message_finished", result="error", error_type=type(exc).__name__,
+                      duration_ms=round((perf_counter() - start) * 1000, 2))
+            raise
+        log_event("message_finished", result="ok", duration_ms=round((perf_counter() - start) * 1000, 2))
+
+
+async def _route_message(bot, event, context, text, orchestrator):
     if hasattr(orchestrator, "resolve_context"):
         context = await orchestrator.resolve_context(context)
     repeat = getattr(orchestrator, "group_repeat", None) if context.conversation_type == "group" else None
-    if should_reply_to_message(event) or context.is_addressed_to_bot:
+    addressed = should_reply_to_message(event) or context.is_addressed_to_bot
+    log_event("message_route", route="chat" if addressed else "observe", keyword=bool(context.wake_keyword),
+              quoted=bool(context.reply_to_message_id), mentions=len(context.mentioned_user_ids),
+              images=len(_image_attachments_from_event(event)))
+    if addressed:
         if repeat:
             repeat.reset(context)
         await _handle_regular_chat(bot, event, context, text, orchestrator)
@@ -79,6 +97,7 @@ async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: Cha
         except Exception as exc:
             record_error("group_repeat_send", exc)
             return
+        log_event("repeat_sent")
         await orchestrator.record_sent_message(context=context, content=text,
             message_id=_optional_event_text(_segment_value(result, "message_id")))
 
@@ -339,6 +358,7 @@ async def _send_reply_and_record(
     paragraphs = [part.strip() for part in re.split(r"\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*", reply.content) if part.strip()]
     # Record the complete reply once, only after all paragraphs were sent.
     send_result = None
+    sent_text = ""
     try:
         for index, paragraph in enumerate(paragraphs):
             if index:
@@ -346,6 +366,8 @@ async def _send_reply_and_record(
             targets = list(dict.fromkeys(AT.findall(paragraph)))
             message = render_mentions(paragraph) if targets else paragraph
             send_result = await bot.send(event, message)
+            log_event("reply_part_sent", part=index + 1, mentions=len(targets),
+                      sent_id_hash=hash_identifier(_segment_value(send_result, "message_id")))
             if hasattr(orchestrator, "record_sent_message"):
                 await orchestrator.record_sent_message(context=reply.context, content=mention_text(paragraph),
                     **({"mentioned_user_ids": targets} if targets else {}),
@@ -371,6 +393,7 @@ async def _send_reply_and_record(
     except Exception as exc:
         record_error("send_reply", exc)
         raise
+    log_event("reply_sent", paragraphs=len(paragraphs), sticker=sent_text == "[表情包]")
     if AT.search(reply.content):
         reply = replace(reply, content=mention_text(reply.content))
 

@@ -7,12 +7,29 @@ import re
 import time
 import traceback
 from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime
+from uuid import uuid4
+
+from qq_group_chatter.time_utils import LOCAL_TIMEZONE
 from typing import Any, Iterator
 
 from prometheus_client import Counter, Gauge, Histogram
 
 
 logger = logging.getLogger("qq_group_chatter")
+_run_id = uuid4().hex[:12]
+_context = ContextVar("case_context", default={})
+
+
+@contextmanager
+def case_context(**fields):
+    token = _context.set({**_context.get(), **fields})
+    try:
+        yield fields
+    finally:
+        _context.reset(token)
+
 
 
 SENSITIVE_LOG_PATTERNS = [
@@ -87,7 +104,7 @@ IMAGE_DOWNLOAD_LATENCY_SECONDS = Histogram(
 def hash_identifier(value: str | None) -> str | None:
     if value is None:
         return None
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(str(value).encode("utf-8")).hexdigest()[:12]
 
 
 def conversation_log_fields(context: Any) -> dict[str, Any]:
@@ -96,24 +113,27 @@ def conversation_log_fields(context: Any) -> dict[str, Any]:
         "conversation_type": getattr(context, "conversation_type", None),
         "user_id_hash": hash_identifier(getattr(context, "user_id", None)),
         "group_id_hash": hash_identifier(getattr(context, "group_id", None)),
-        "message_id": getattr(context, "message_id", None),
+        "bot_id_hash": hash_identifier(getattr(context, "bot_user_id", None)),
+        "reply_to_hash": hash_identifier(getattr(context, "reply_to_message_id", None)),
+        "message_id_hash": hash_identifier(getattr(context, "message_id", None)),
+        "round_id": getattr(context, "round_id", None),
     }
 
 
-def log_event(event: str, **fields: Any) -> None:
-    payload = {"event": event, **fields}
-    logger.info(json.dumps(payload, ensure_ascii=False, default=str))
+def log_event(event: str, *, severity=logging.INFO, **fields: Any) -> None:
+    payload = {"ts": datetime.now(LOCAL_TIMEZONE).isoformat(timespec="milliseconds"),
+               "run_id": _run_id, "event": event, **_context.get(), **fields}
+    logger.log(severity, json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=lambda _: "[REDACTED]"),
+               extra={"case_event": True})
 
 
 def record_error(stage: str, error: BaseException) -> None:
-    ERRORS_TOTAL.labels(stage=stage, error_type=type(error).__name__).inc()
-    logger.error(
-        "stage=%s error_type=%s message=%s\n%s",
-        stage,
-        type(error).__name__,
-        sanitize_log_text(str(error)),
-        _sanitized_traceback_text(error),
-    )
+    error_type = type(error).__name__
+    ERRORS_TOTAL.labels(stage=stage, error_type=error_type).inc()
+    # Exceptions from third parties can contain complete messages and credentials.
+    frames = [f"{frame.name}:{frame.lineno}" for frame in traceback.extract_tb(error.__traceback__)]
+    log_event("error", severity=logging.ERROR, stage=stage, error_type=error_type,
+              message="[REDACTED]", Traceback=frames)
 
 
 def sanitize_log_text(value: str) -> str:
@@ -133,14 +153,6 @@ def _redact_log_match(match: re.Match[str]) -> str:
     if ":" in text:
         return f"{text.split(':', 1)[0]}:[REDACTED]"
     return "[REDACTED]"
-
-
-def _sanitized_traceback_text(error: BaseException) -> str:
-    return sanitize_log_text(
-        "".join(
-            traceback.format_exception(type(error), error, error.__traceback__)
-        ).rstrip()
-    )
 
 
 @contextmanager

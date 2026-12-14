@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from qq_group_chatter.observability import log_event
 from qq_group_chatter.agent.identity import BOT_IDENTITY_PROMPT
 from qq_group_chatter.prompt_loader import load_prompt
 from qq_group_chatter.models import ImageSnapshot
@@ -90,6 +91,8 @@ class DeepSeekChatLLM:
                 image_context=({"enabled": image_snapshot.enabled, "max_images": image_snapshot.max_images,
                     "sent_count": min(len(image_snapshot.images), image_snapshot.max_images) if image_snapshot.enabled else 0,
                     "attachments": image_snapshot.attachments} if image_snapshot is not None else None))
+        log_event("model_started", component="chat_agent", trace_id=trace_id,
+                  attempt=context.get("attempt"), model=self.model, thinking=self.thinking)
         params = dict(model=self.model, messages=messages, stream=False, temperature=self.temperature,
                       extra_body={"thinking": {"type": self.thinking}})
         if tools:
@@ -195,6 +198,8 @@ class DeepSeekChatLLM:
                 ),
             )
             self.last_trace_id = trace_id
+        log_event("model_started", component=(trace_context or {}).get("component"),
+                  trace_id=trace_id, model=self.model, thinking=self.thinking)
         try:
             response = await self.client.chat.completions.create(**params)
         except Exception as exc:

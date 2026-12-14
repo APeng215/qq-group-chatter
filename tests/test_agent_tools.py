@@ -322,3 +322,15 @@ async def test_rephrasing_hidden_tool_name_never_repeats_writes():
         if final[0] == "明早九点叫你":
             assert reply == final[0]
     assert len(calls) == 3
+
+
+async def test_case_events_distinguish_attempt_from_success(caplog):
+    caplog.set_level("INFO", logger="qq_group_chatter")
+    model = Model([("", [call("missing_tool", {"query": "secret-query"})]), ("secret-answer", [])])
+    await run(model, ToolRegistry())
+    rows = [json.loads(r.message) for r in caplog.records if getattr(r, "case_event", False)]
+    assert [r["tool_count"] for r in rows if r["event"] == "model_response"] == [1, 0]
+    result = next(r for r in rows if r["event"] == "tool_finished")
+    assert result["result"] == "error" and result["reason"] == "unknown_tool"
+    assert [r["decision"] for r in rows if r["event"] == "agent_decision"] == ["tools", "reply"]
+    assert all(s not in caplog.text for s in ("secret-query", "secret-answer", "private thought"))
