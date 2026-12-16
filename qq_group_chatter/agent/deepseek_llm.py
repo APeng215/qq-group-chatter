@@ -66,11 +66,11 @@ class DeepSeekChatLLM:
                                image_snapshot: ImageSnapshot | None = None,
                                tool_choice: str = "auto") -> ToolModelResponse:
         messages = copy.deepcopy(messages)
-        if image_snapshot is not None and (image_snapshot.images or image_snapshot.attachments):
+        pictures = image_snapshot.outbound_images if image_snapshot is not None else []
+        if image_snapshot is not None and (pictures or image_snapshot.attachments):
             for message in reversed(messages):
                 if message["role"] == "user" and isinstance(message.get("content"), str):
                     blocks = [{"type": "text", "text": message["content"]}]
-                    pictures = image_snapshot.images[:image_snapshot.max_images] if image_snapshot.enabled else []
                     for index, picture in enumerate(pictures, 1):
                         blocks.extend([{ "type": "text", "text": f"图{index}"},
                             {"type": "image_url", "image_url": {"url":
@@ -90,7 +90,7 @@ class DeepSeekChatLLM:
                 response_format=None, messages=safe_messages, round_id=context.get("round_id"),
                 attempt=context.get("attempt"), current_user_message=context.get("current_user_message"),
                 image_context=({"enabled": image_snapshot.enabled, "max_images": image_snapshot.max_images,
-                    "sent_count": min(len(image_snapshot.images), image_snapshot.max_images) if image_snapshot.enabled else 0,
+                    "sent_count": len(pictures),
                     "attachments": image_snapshot.attachments} if image_snapshot is not None else None))
         log_event("model_started", component="chat_agent", trace_id=trace_id,
                   attempt=context.get("attempt"), model=self.model, thinking=self.thinking)

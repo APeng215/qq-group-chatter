@@ -98,15 +98,17 @@ class Harness:
             history = await self.history.get_recent(context.conversation_id, limit=None)
             new = delta(history, context, cursor)
             snapshot = image_snapshot or ImageSnapshot()
-            archive = [replace(r, content=snapshot.render_content(r.content, r.message_id, archive=True))
+            archive = [replace(r, content=snapshot.render_content(r.content, r.message_id, archive=True, sent_only=True))
                        for r in conversation_archive or []]
             transient = "\n".join([long_term_memory.as_prompt_section(context),
                 _format_conversation_archive(archive), _format_memory_warning(memory_warning)])
-            if snapshot.attachments:
-                transient += "\n本轮图片对应文本：" + _format_short_term_history([
-                    replace(m, content=snapshot.render_content(m.content, m.message_id))
-                    for m in history if m.attachments and any(
-                        a.get("message_id") == m.message_id for a in snapshot.attachments)])
+            sent_ids = {a["message_id"] for a in snapshot.attachments
+                        if a.get("message_id") is not None and snapshot.sent_index(a) is not None}
+            if sent_ids:
+                sources = [replace(m, content=snapshot.render_content(m.content, m.message_id, sent_only=True))
+                           for m in history if m.attachments and m.message_id in sent_ids]
+                if sources:
+                    transient += "\n本轮图片对应文本：" + _format_short_term_history(sources)
             prompt = "\n".join([
                 f"conversation_type: {context.conversation_type}",
                 "补充的历史消息（仅供参考）：" + _format_short_term_history(new) if new else "",

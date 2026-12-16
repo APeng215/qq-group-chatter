@@ -131,3 +131,49 @@ async def test_runtime_directory_separate_from_durable_session(tmp_path, monkeyp
     await test_native_resume_and_tools(tmp_path)
     assert len(set(launch_dirs)) == 3
     assert all(not folder.exists() for folder in launch_dirs)
+
+
+async def test_only_transmitted_images_get_context(tmp_path):
+    from qq_group_chatter.agent.deepseek_llm import DeepSeekChatLLM
+    from qq_group_chatter.models import ImageAttachment, ImageSnapshot, VisualImage
+
+    requests = []
+
+    async def create(**kwargs):
+        requests.append(kwargs["messages"][-1]["content"])
+        return SimpleNamespace(choices=[SimpleNamespace(message={"content": "ok"}, finish_reason="stop")],
+                               usage=None)
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    history = ShortTermMemoryService()
+    agent = ChatAgent(DeepSeekChatLLM(api_key="", client=client), harness=Harness(history, tmp_path))
+    await history.add_message(ChatMessage("qq_group:1", "user", "旧记录 [图片]", "2", "t", "old",
+                                          1700000000, [ImageAttachment(position=0)]))
+    for i in range(3):
+        mid = str(i)
+        ctx = ConversationContext("qq_group:1", "group", "1", "1", mid, None, "tester", 1700000001+i)
+        entries = [dict(message_id="old", status="not_selected", position=0)]
+        images = []
+        content = "神奈猜猜作品"
+        if i:
+            content = "前 [图片] 中 [图片] 后 [图片]"
+            entries.extend([dict(message_id=mid, position=0, status="unavailable"),
+                            dict(message_id=mid, position=1, status="sent", input_index=1, resource_id="a"),
+                            dict(message_id=mid, position=2, status="request_limit")])
+            images = [VisualImage("a", "image/png", b"test")]
+        await history.add_message(ChatMessage(ctx.conversation_id, "user", content, "1", "tester", mid,
+            ctx.timestamp, [ImageAttachment(position=j) for j in range(3)] if i else []))
+        snapshot = ImageSnapshot(enabled=i != 2, images=images, attachments=entries)
+        result = await agent.generate_reply(context=ctx, user_message=content, short_term_messages=[],
+            long_term_memory=LongTermMemoryBundle([], []), image_snapshot=snapshot,
+            conversation_archive=[ConversationArchiveRecord("文字 [图片]", "user", "2", "t", "old", 1)])
+        assert result.content == "ok"
+        body = requests[-1]
+        assert "[历史图片]" not in str(body) and "[图片未读取" not in str(body)
+        if i == 1:
+            assert [part["type"] for part in body] == ["text", "text", "image_url"]
+            text = body[0]["text"]
+            assert "本轮图片对应文本" in text and "中 [图1] 后" in text and "旧记录" not in text
+        else:
+            assert [part["type"] for part in body] == ["text"]
+            assert "本轮图片对应文本" not in body[0]["text"] and "[图1]" not in body[0]["text"]

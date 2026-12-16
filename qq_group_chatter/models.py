@@ -51,7 +51,23 @@ class ImageSnapshot:
     images: list[VisualImage] = field(default_factory=list)
     attachments: list[dict[str, object]] = field(default_factory=list)
 
-    def render_content(self, content: str, message_id: str | None, *, archive: bool = False) -> str:
+    @property
+    def outbound_images(self) -> list[VisualImage]:
+        return self.images[:max(0, self.max_images)] if self.enabled else []
+
+    def sent_index(self, entry: dict[str, object]) -> int | None:
+        index = entry.get("input_index")
+        if entry.get("status") not in {"sent", "sent_duplicate"} or type(index) is not int:
+            return None
+        images = self.outbound_images
+        if not 1 <= index <= len(images):
+            return None
+        if entry.get("resource_id") not in (None, images[index - 1].resource_id):
+            return None
+        return index
+
+    def render_content(self, content: str, message_id: str | None, *, archive: bool = False,
+                       sent_only: bool = False) -> str:
         """Render request-local labels without changing persisted message text."""
         entries = sorted(
             (a for a in self.attachments if message_id is not None and a.get("message_id") == message_id),
@@ -60,9 +76,12 @@ class ImageSnapshot:
         labels = []
         for entry in entries:
             status = entry.get("status")
-            index = entry.get("input_index")
-            if self.enabled and status in {"sent", "sent_duplicate"} and isinstance(index, int) and 1 <= index <= min(len(self.images), self.max_images):
+            index = self.sent_index(entry)
+            if index is not None:
                 labels.append(f"[图{index}]")
+            elif sent_only:
+                # Consume the placeholder in place so later image labels stay aligned.
+                labels.append("")
             elif status == "not_selected":
                 labels.append("[历史图片]")
             else:
@@ -76,7 +95,9 @@ class ImageSnapshot:
         remaining = iter(labels)
         content = re.sub(r"(?<!\S)\[图片\](?!\S)",
                          lambda match: next(remaining, match.group(0)), content) if entries else content
-        if archive and not entries:
+        if archive and sent_only and not entries:
+            content = re.sub(r"(?<!\S)\[图片\](?!\S)", "", content)
+        elif archive and not entries:
             content = content.replace("[图片]", "[历史图片未提供]")
         return " ".join([content, *remaining]).strip()
 
