@@ -62,6 +62,9 @@ async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: Cha
         log_event("message_finished", result="ok", duration_ms=round((perf_counter() - start) * 1000, 2))
 
 
+_reply_locks = {}
+
+
 async def _route_message(bot, event, context, text, orchestrator):
     if hasattr(orchestrator, "resolve_context"):
         context = await orchestrator.resolve_context(context)
@@ -73,7 +76,9 @@ async def _route_message(bot, event, context, text, orchestrator):
     if addressed:
         if repeat:
             repeat.reset(context)
-        await _handle_regular_chat(bot, event, context, text, orchestrator)
+        key = (context.bot_user_id, context.conversation_id)
+        async with _reply_locks.setdefault(key, asyncio.Lock()):
+            await _handle_regular_chat(bot, event, context, text, orchestrator)
         return
 
     attachments = _image_attachments_from_event(event)

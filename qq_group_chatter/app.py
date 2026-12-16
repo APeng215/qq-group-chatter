@@ -334,6 +334,13 @@ def create_default_application(
             auto=_read_bool("STICKERS_AUTO_LEARN", True), limit=_read_int("STICKERS_PER_GROUP", 500))
         for tool in stickers.tools():
             tools.register(tool)
+    engine = setting("CHAT_ENGINE", "harness")
+    if engine not in ("legacy", "harness"):
+        raise ValueError("CHAT_ENGINE must be legacy or harness")
+    harness = None
+    if engine == "harness" and chat_llm is None and resolved_chat_llm is not None:
+        from qq_group_chatter.agent.harness import Harness
+        harness = Harness(history, Path(setting("MEM0_DIR", ".mem0")) / "harness")
     repeat = None
     threshold = _read_int("GROUP_REPEAT_THRESHOLD", 3)
     if _read_bool("GROUP_REPEAT_ENABLED", True) and threshold > 0:
@@ -345,7 +352,7 @@ def create_default_application(
         short_term_memory=history,
         long_term_memory=long_term_memory,
         conversation_archive=conversation_archive,
-        chat_agent=ChatAgent(llm=resolved_chat_llm, tools=tools),
+        chat_agent=ChatAgent(llm=resolved_chat_llm, tools=tools, harness=harness),
         web_search=web_search,
         image_service=image_service,
     )

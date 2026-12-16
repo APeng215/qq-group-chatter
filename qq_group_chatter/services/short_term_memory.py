@@ -28,9 +28,10 @@ class ShortTermMemoryService:
             self._histories[message.conversation_id].append(message)
             self._persist_locked()
 
-    async def get_recent(self, conversation_id: str, limit: int = 20) -> list[ChatMessage]:
+    async def get_recent(self, conversation_id: str, limit: int | None = 20) -> list[ChatMessage]:
         async with self._lock:
-            return list(self._histories[conversation_id])[-limit:]
+            messages = list(self._histories[conversation_id])
+            return messages if limit is None else messages[-limit:]
 
     async def clear(self, conversation_id: str) -> None:
         async with self._lock:

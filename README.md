@@ -79,7 +79,7 @@ LONG_TERM_MEMORY_SEMANTIC_WEIGHT=0.85
 LONG_TERM_MEMORY_RECENCY_WEIGHT=0.15
 LONG_TERM_MEMORY_TIME_DECAY_DAYS=180
 
-# 短期记忆持久化；prompt 默认读取最近 100 条
+# 旧聊天引擎和记忆检索默认读取最近 100 条
 SHORT_TERM_MEMORY_MAX_MESSAGES=1000
 SHORT_TERM_MEMORY_PROMPT_MESSAGES=100
 SHORT_TERM_MEMORY_PATH=.mem0/short-term-memory.jsonl
@@ -439,3 +439,13 @@ python -m pip install -e .
 - Prompt 全集（运行时唯一来源）：`qq_group_chatter/prompts/prompts.md`，各区块正文保持原样，区块外的说明不会发给模型；修改后重启机器人。
 - 运行控制台 `/console` 的“提示词”页签直接读取后端，无需选择本地目录：分别展示当前进程已加载的完整 system / user 模板与磁盘文件区块，支持复制、手动刷新和每 5 秒自动刷新。真实请求中的动态上下文仍在 LLM 控制台的“请求上下文”中查看。
 - 本地 Context 查看器：双击根目录 `context-viewer.html`，用 Edge / Chrome 选择项目根目录，无需部署或启动服务。页面每 2 秒读取提示词与 `logs/llm-traces.jsonl`，可查看展开后的 system 模板、user 模板，以及真实调用的逐条 messages、图片元数据和工具事件。自定义 trace 路径可通过“选择其他 trace 文件”指定；其他浏览器可导入文件快照（不会自动刷新）。真实调用来自已记录请求，不是下一轮尚未生成的上下文；trace 关闭或没有新请求时不会出现新内容。查看器只在本地读取，不上传内容；图片 Base64 和未被 trace 记录的请求字段不在此视图内。
+
+## 神奈的连续会话与回退
+
+生产装配默认使用 `CHAT_ENGINE=harness`。所有群聊和私聊都启用。每次需要回复时，官方 DeepSeek Harness SDK 在独立子进程中创建或恢复对应机器人和会话的记录，完成一轮后关闭。首次使用补入现存短期记录（默认最多 1000 条），之后补入新消息。群里未唤醒神奈的发言也会随下次提问补入。记录缺口超过短期保留量时，只能补入仍然保存的消息。更早的原话仍可通过语义归档召回。
+
+Harness 管理工具循环、会话续接和原生自动压缩。模型调用继续经过项目的 DeepSeek 客户端，使用现有模型和思考设置，向 SDK 回传实际 token 用量。压缩阈值沿用 SDK 默认值，实际触发还取决于模型窗口和预留空间。固定人设、按轮检索的长期记忆和归档、按次刷新的定时状态及本轮图片在请求时组合。召回的整份资料和图片数据不会作为消息追加到会话。工具结果和模型回复可能包含引用的资料。
+
+本机回环接口使用每轮临时认证，MCP 仅桥接当前神奈注册的工具。定时任务仍由原调度器运行。工具调用中断不会自动切到旧引擎重做。SDK 保存的是生成记录，QQ 实际送达情况应核对 `reply_sent` 和 `task_delivery`。检查 `harness_turn` 的 resumed、appended、compressed、calls、executions 和 `model_response` 的 prompt_tokens，失败时查询 `harness_failed`。SDK 每轮启动和恢复有额外耗时。
+
+回退时设置 `CHAT_ENGINE=legacy` 并重启 NoneBot。重新启用时改回 `harness` 并重启。两种引擎共用原有短期记忆、Mem0、归档及定时任务，无需倒回数据库。旧版看不到 Harness 独有的工具历史和摘要。独立会话数据放在 `MEM0_DIR/harness/`（默认 `.mem0/harness/`），含私密内容，按运行数据管理，不提交或公开。压缩只缩短模型输入，不清理磁盘上的历史文件。

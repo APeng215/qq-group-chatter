@@ -1,0 +1,111 @@
+import json
+from types import SimpleNamespace
+
+from qq_group_chatter.agent.chat_agent import ChatAgent
+from qq_group_chatter.agent.deepseek_llm import ToolModelResponse
+from qq_group_chatter.agent.harness import Harness
+from qq_group_chatter.agent.tools import AgentTool
+from qq_group_chatter.models import (ChatMessage, ConversationContext, LongTermMemoryBundle,
+                                    ConversationArchiveRecord)
+from qq_group_chatter.services.short_term_memory import ShortTermMemoryService
+
+
+async def test_native_resume_and_tools(tmp_path):
+    history = ShortTermMemoryService()
+    requests, executions = [], []
+
+    async def invoke(messages, *, tools, **kwargs):
+        requests.append(messages)
+        calls = []
+        if len(requests) == 1:
+            assert any(t["function"]["name"] == "mcp__qq__web_search" for t in tools)
+            calls = [dict(id="call_test", type="function", function=dict(
+                name="mcp__qq__web_search", arguments="{}"))]
+        return ToolModelResponse("" if calls else "done", calls, "reason",
+            "tool_calls" if calls else "stop", None, {"prompt_tokens": 3000})
+
+    async def search():
+        executions.append(1)
+        return {"items": "cached-result"}
+
+    llm = SimpleNamespace(ainvoke_messages=invoke, model="deepseek-flash", trace_store=None)
+    notices = []
+    for i, cid in enumerate(["qq_group:1", "qq_group:1", "qq_private:1"]):
+        agent = ChatAgent(llm, harness=Harness(history, tmp_path))
+        agent.tools.register(AgentTool("web_search", "search", {"type": "object", "properties": {}}, search))
+        ctx = ConversationContext(cid, "group" if i < 2 else "private", "1", "1" if i < 2 else None,
+                                  str(i), None, "tester", 1700000000 + i)
+        if i == 1:
+            await history.add_message(ChatMessage(cid, "assistant", "done", "0", "bot", "a", 1700000000))
+            await history.add_message(ChatMessage(cid, "user", "observed", "2", "other", "b", 1700000000))
+        await history.add_message(ChatMessage(cid, "user", "ask", "1", "tester", str(i), ctx.timestamp))
+        answer = await agent.generate_reply(context=ctx, user_message="ask", short_term_messages=[],
+            long_term_memory=LongTermMemoryBundle([], []), on_search_start=notices.append,
+            conversation_archive=[ConversationArchiveRecord(f"transient-{i}", "user", "1", "t", "x", 1)])
+        assert answer.content == "done"
+    assert executions == [1] and len(notices) == 1
+    assert len(requests) == 4
+    assert "transient-0" in str(requests[1]) and "transient-0" not in str(requests[2])
+    assert "observed" in str(requests[2]) and str(requests[2]).count("done") == 1
+    assert "cached-result" in str(requests[2]) and "cached-result" not in str(requests[3])
+    assert not any(b"transient-0" in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
+
+
+async def test_compaction(tmp_path, monkeypatch):
+    from qq_group_chatter.agent import harness
+    monkeypatch.setattr(harness, "PATCH", harness.PATCH + """
+- id: compaction-basic
+  config:
+    thresholdRatio: 0.005
+    retainTokens: 100
+    headroomTokens: 4096
+""")
+    history = ShortTermMemoryService()
+    requests = []
+
+    async def invoke(messages, **kwargs):
+        requests.append(messages)
+        return ToolModelResponse("summary-ok", [], None, "stop", None, {"prompt_tokens": 6000})
+
+    llm = SimpleNamespace(ainvoke_messages=invoke, model="deepseek-flash", trace_store=None)
+    agent = ChatAgent(llm, harness=Harness(history, tmp_path))
+    for i in range(4):
+        ctx = ConversationContext("qq_private:1", "private", "1", None, str(i), None, "tester", 1700000000+i)
+        answer = await agent.generate_reply(context=ctx, user_message=str(i) + "文本" * 1600,
+            short_term_messages=[], long_term_memory=LongTermMemoryBundle([], []))
+        assert answer.content == "summary-ok"
+    assert len(requests) > 4
+    assert "summary-ok" in str(requests[-1])
+
+
+async def test_schedule_refresh_and_legacy_history(tmp_path):
+    from time import time
+    from qq_group_chatter.services.scheduled_tasks import ScheduledTasks
+
+    history = ShortTermMemoryService()
+    requests = []
+
+    async def invoke(messages, **kwargs):
+        requests.append(messages)
+        calls = []
+        if len(requests) == 1:
+            calls.append(dict(id="call_schedule", type="function", function=dict(
+                name="mcp__qq__scheduled_task",
+                arguments=json.dumps(dict(action="create", delay_minutes=15, text="test-reminder")))))
+        return ToolModelResponse("" if calls else "done", calls, "reason",
+                                 "tool_calls" if calls else "stop", None)
+
+    llm = SimpleNamespace(ainvoke_messages=invoke, model="deepseek-flash", trace_store=None)
+    agent = ChatAgent(llm, harness=Harness(history, tmp_path))
+    scheduler = ScheduledTasks(llm=llm, tools=agent.tools, record_sent_message=None, path=tmp_path/"tasks.json")
+    agent.tools.register(scheduler.tool())
+    for i in range(130):
+        await history.add_message(ChatMessage("qq_group:1", "user", "legacy-" + str(i), "2", "t", str(i), time()))
+    ctx = ConversationContext("qq_group:1", "group", "1", "1", "200", None, "tester", time(), bot_user_id="3")
+    answer = await agent.generate_reply(context=ctx, user_message="提醒我", short_term_messages=[],
+                                       long_term_memory=LongTermMemoryBundle([], []))
+    assert answer.content == "done" and len(scheduler.read()) == 1
+    assert "legacy-0" in requests[0][-1]["content"]
+    assert "test-reminder" not in requests[0][-1]["content"]
+    assert "test-reminder" in requests[1][1]["content"]
+    assert requests[1][-1]["role"] == "tool"

@@ -24,6 +24,7 @@ class ToolModelResponse:
     reasoning_content: str | None
     finish_reason: str | None
     trace_id: str | None
+    usage: dict | None = None
 
     def assistant_message(self) -> dict[str, Any]:
         message = {"role": "assistant", "content": self.content}
@@ -66,7 +67,7 @@ class DeepSeekChatLLM:
                                tool_choice: str = "auto") -> ToolModelResponse:
         messages = copy.deepcopy(messages)
         if image_snapshot is not None and (image_snapshot.images or image_snapshot.attachments):
-            for message in messages:
+            for message in reversed(messages):
                 if message["role"] == "user" and isinstance(message.get("content"), str):
                     blocks = [{"type": "text", "text": message["content"]}]
                     pictures = image_snapshot.images[:image_snapshot.max_images] if image_snapshot.enabled else []
@@ -109,7 +110,7 @@ class DeepSeekChatLLM:
             calls = [call.model_dump(exclude_none=True) if hasattr(call, "model_dump") else call for call in calls]
             result = ToolModelResponse(_message_value(message, "content") or "", calls,
                 _message_value(message, "reasoning_content"), getattr(choice, "finish_reason", None) or
-                raw_response.get("choices", [{}])[0].get("finish_reason"), trace_id)
+                raw_response.get("choices", [{}])[0].get("finish_reason"), trace_id, _response_usage(response))
             if trace_id:
                 self.trace_store.record_success(trace_id=trace_id, response_text=result.content,
                     raw_response=raw_response,

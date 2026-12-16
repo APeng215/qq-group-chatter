@@ -1,0 +1,158 @@
+"""One durable SDK session per QQ conversation. No persistent child processes."""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from hashlib import sha256
+import json
+import logging
+import re
+from pathlib import Path
+from uuid import uuid4
+
+from deepseek_harness import DeepSeekHarness
+
+from qq_group_chatter.models import ImageSnapshot
+from qq_group_chatter.observability import log_event
+from qq_group_chatter.services.mentions import mention_text
+from qq_group_chatter.time_utils import current_time_text
+from .chat_agent import (CHAT_AGENT_SYSTEM_PROMPT, ChatReplyDecision, _format_addressed_to_bot,
+    _format_conversation_archive, _format_current_speaker, _format_current_user_message,
+    _format_memory_warning, _format_quoted_message, _format_short_term_history)
+from .harness_bridge import TurnBridge
+
+PATCH = """- id: persistent-bash
+  disabled: true
+- id: persistent-pwsh
+  disabled: true
+- id: tool-fs
+  disabled: true
+- id: session-log-deepseek
+  config:
+    enabled: false
+- id: plugin-package-inventory-deepseek
+  disabled: true
+- insert:
+    - id: qq-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: qq
+        transport: streamable-http
+        url: !!js process.env.QQ_MCP_URL
+        headers:
+          Authorization: !!js process.env.QQ_MCP_AUTH
+"""
+
+logging.getLogger("deepseek_harness.runtime").disabled = True
+
+
+def digest(text):
+    return sha256(text.encode()).hexdigest()
+
+
+def delta(history, context, cursor):
+    new = []
+    for item in history:
+        if item.role == "user" and item.message_id == context.message_id:
+            break
+        if item.role == "user" and digest(str(item.message_id)) == cursor.get("message"):
+            new.clear()
+        else:
+            new.append(item)
+    pending = list(cursor.get("parts", []))
+    result = []
+    for item in new:
+        if pending and item.role == "assistant" and digest(item.content) == pending[0]:
+            pending.pop(0)
+        else:
+            result.append(item)
+    return result
+
+
+class Harness:
+    def __init__(self, history, root=".mem0/harness"):
+        self.history = history
+        self.root = Path(root).resolve()
+        self.locks = {}
+
+    async def reply(self, agent, context, user_message, long_term_memory, conversation_archive,
+                    memory_warning, image_snapshot, on_search_start):
+        key = digest(json.dumps([context.bot_user_id, context.conversation_id]))
+        async with self.locks.setdefault(key, asyncio.Lock()):
+            directory = self.root / key
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path = directory / "cursor.json"
+            cursor = json.loads(path.read_text("utf8")) if path.exists() else {}
+            sid = cursor.get("session") or str(uuid4())
+            history = await self.history.get_recent(context.conversation_id, limit=None)
+            new = delta(history, context, cursor)
+            snapshot = image_snapshot or ImageSnapshot()
+            archive = [replace(r, content=snapshot.render_content(r.content, r.message_id, archive=True))
+                       for r in conversation_archive or []]
+            transient = "\n".join([long_term_memory.as_prompt_section(context),
+                _format_conversation_archive(archive), _format_memory_warning(memory_warning)])
+            if snapshot.attachments:
+                transient += "\n本轮图片对应文本：" + _format_short_term_history([
+                    replace(m, content=snapshot.render_content(m.content, m.message_id))
+                    for m in history if m.attachments and any(
+                        a.get("message_id") == m.message_id for a in snapshot.attachments)])
+            prompt = "\n".join([
+                f"conversation_type: {context.conversation_type}",
+                "补充的历史消息（仅供参考）：" + _format_short_term_history(new) if new else "",
+                "当前时间：" + current_time_text(), "当前发言者：" + _format_current_speaker(context),
+                "当前消息指向：" + _format_addressed_to_bot(context),
+                _format_quoted_message(context, history),
+                "当前用户消息：" + _format_current_user_message(context, user_message)])
+            bridge = TurnBridge(agent, context, prompt, transient, image_snapshot, on_search_start)
+            patch = directory / "qq.yml"
+            patch.write_text(PATCH, encoding="utf8")
+            async with bridge.serve() as url:
+                runtime = DeepSeekHarness(profile="sdk-minimal", model=agent._llm.model,
+                    cwd=str(directory), dsh_home=str(directory / "home"), patches=(str(patch),),
+                    base_url=url, api_key=bridge.key, request_timeout_seconds=agent.limits.round_timeout,
+                    env={"DSH_SYSTEM_PROMPT": CHAT_AGENT_SYSTEM_PROMPT, "QQ_MCP_URL": url + "/mcp",
+                         "QQ_MCP_AUTH": "Bearer " + bridge.key})
+
+                def run():
+                    runtime.start()
+                    session = runtime.resume_session(sid) if cursor else runtime.start_session(sid)
+                    return session.run(prompt, time_zone="Asia/Shanghai")
+
+                try:
+                    async with asyncio.timeout(agent.limits.round_timeout):
+                        result = await asyncio.to_thread(run)
+                    answer = result.final_response or ""
+                    if result.finish_reason != "completed" or not answer.strip() or bridge.error:
+                        raise RuntimeError("incomplete turn")
+                    if bridge.sticker:
+                        answer = bridge.sticker.caption
+                    if discloses_tool(answer, bridge.allowed):
+                        raise ValueError("tool disclosure")
+                    parts = [digest(mention_text(p.strip())) for p in
+                             re.split(r"\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*", answer) if p.strip()]
+                    tmp = path.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(dict(session=sid, message=digest(str(context.message_id)),
+                                                   parts=parts)), encoding="utf8")
+                    tmp.replace(path)
+                    log_event("agent_decision", decision="reply", trace_id=bridge.trace_id, executions=bridge.executions)
+                    log_event("harness_turn", resumed=bool(cursor), appended=len(new), calls=bridge.models,
+                              executions=bridge.executions, trace_id=bridge.trace_id,
+                              compressed=any(e.get("type") == "compaction/end" for e in result.events))
+                    if agent._llm.trace_store and bridge.trace_id:
+                        agent._llm.trace_store.record_result(trace_id=bridge.trace_id,
+                            parsed_action="reply", final_reply=answer)
+                    return ChatReplyDecision(answer, bridge.sticker)
+                except Exception as exc:
+                    log_event("harness_failed", error_type=bridge.error or type(exc).__name__,
+                              calls=bridge.models, executions=bridge.executions)
+                    if bridge.sticker:
+                        return ChatReplyDecision(bridge.sticker.caption, bridge.sticker)
+                    return ChatReplyDecision("这次没能确认结果，先别当成办好了。")
+                finally:
+                    bridge.active = False
+                    await asyncio.to_thread(runtime.close)
+
+
+def discloses_tool(answer, allowed):
+    return "mcp__qq__" in answer or any(name in answer for name in allowed
+        if "_" in name and name not in ("web_search", "web_fetch"))

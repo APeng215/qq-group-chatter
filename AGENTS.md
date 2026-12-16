@@ -45,7 +45,7 @@
 
 ## 记忆边界
 
-- 短期记忆：`qq_group_chatter/services/short_term_memory.py`，按 `conversation_id` 保存最近消息；默认每会话在内存和 `.mem0/short-term-memory.jsonl` 持久化文件里保留 1000 条，prompt 默认读取最近 100 条，可通过 `SHORT_TERM_MEMORY_PROMPT_MESSAGES` 调整。
+- 短期记忆：`qq_group_chatter/services/short_term_memory.py`，按 `conversation_id` 保存最近消息；默认每会话在内存和 `.mem0/short-term-memory.jsonl` 持久化文件里保留 1000 条，旧版 prompt 和检索默认读取最近 100 条（Harness 首次补入全部现存短期消息，此后按游标补入），可通过 `SHORT_TERM_MEMORY_PROMPT_MESSAGES` 调整。
 - 短期主键：
   - 群聊：`qq_group:{group_id}`
   - 私聊：`qq_private:{user_id}`
@@ -93,7 +93,7 @@
 
 ## 工具与联网搜索
 
-- 工具注册在 `qq_group_chatter/agent/tools.py`，循环在 `agent/tool_loop.py`；不引入 LangGraph/checkpointer，不把 Mem0 注册为工具。
+- 工具注册在 `qq_group_chatter/agent/tools.py`。生产主聊天默认由 `agent/harness.py` 续接 DeepSeek Harness 会话，`agent/harness_bridge.py` 接入现有 LLM 和工具。设置 `CHAT_ENGINE=legacy` 可切回 `agent/tool_loop.py`；不引入 LangGraph/checkpointer，不把 Mem0 注册为工具。
 - `tools.json` 为本地配置，使用 `AGENT_TOOLS_CONFIG` 指定路径；提交示例为 `tools.example.json`，凭据只允许 `${ENV_VAR}` 引用。
 - Python 工厂 `module:factory` 返回 AgentTool 或其列表；MCP 支持 stdio / streamable_http，随应用生命周期管理。安装和启用由管理员负责。
 - DeepSeek Search/Fetch 分别调用 `/v1/tools/search` 和 `/v1/tools/fetch`，复用 `DEEPSEEK_API_KEY`；生产链路不依赖 Tavily、不自动回退。

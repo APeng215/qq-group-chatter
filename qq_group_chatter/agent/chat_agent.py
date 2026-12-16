@@ -124,7 +124,8 @@ def _looks_like_template_leak(value: str) -> bool:
 
 
 class ChatAgent:
-    def __init__(self, llm: Any | None = None, *, json_output_enabled: bool = False, tools=None, limits=None):
+    def __init__(self, llm: Any | None = None, *, json_output_enabled: bool = False, tools=None, limits=None, harness=None):
+        self.harness = harness
         from qq_group_chatter.agent.tools import ToolRegistry
         from qq_group_chatter.agent.tool_loop import AgentLimits
         self.tools = tools if tools is not None else ToolRegistry()
@@ -144,6 +145,9 @@ class ChatAgent:
         image_snapshot: ImageSnapshot | None = None,
         on_search_start=None,
     ) -> ChatDecision:
+        if self.harness is not None:
+            return await self.harness.reply(self, context, user_message, long_term_memory,
+                conversation_archive, memory_warning, image_snapshot, on_search_start)
         prompt = self._build_prompt(
             user_message=user_message,
             context=context,
