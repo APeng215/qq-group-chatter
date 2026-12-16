@@ -6,6 +6,9 @@ from dataclasses import replace
 from hashlib import sha256
 import json
 import logging
+import os
+import tempfile
+from contextlib import AsyncExitStack, nullcontext
 import re
 from pathlib import Path
 from uuid import uuid4
@@ -69,6 +72,14 @@ def delta(history, context, cursor):
     return result
 
 
+def runtime_directory():
+    # The Windows SDK loads a bundled native module relative to the process
+    # drive. Keep the session cwd stable, even when data lives on another drive.
+    if os.name != "nt":
+        return nullcontext(None)
+    return tempfile.TemporaryDirectory(prefix="qq-dsh-", dir=os.getenv("LOCALAPPDATA"))
+
+
 class Harness:
     def __init__(self, history, root=".mem0/harness"):
         self.history = history
@@ -106,21 +117,34 @@ class Harness:
             bridge = TurnBridge(agent, context, prompt, transient, image_snapshot, on_search_start)
             patch = directory / "qq.yml"
             patch.write_text(PATCH, encoding="utf8")
-            async with bridge.serve() as url:
+            async with AsyncExitStack() as stack:
+                process_dir = stack.enter_context(runtime_directory())
+                url = await stack.enter_async_context(bridge.serve())
                 runtime = DeepSeekHarness(profile="sdk-minimal", model=agent._llm.model,
-                    cwd=str(directory), dsh_home=str(directory / "home"), patches=(str(patch),),
+                    cwd=str(directory), runtime_cwd=process_dir,
+                    dsh_home=str(directory / "home"), patches=(str(patch),),
                     base_url=url, api_key=bridge.key, request_timeout_seconds=agent.limits.round_timeout,
                     env={"DSH_SYSTEM_PROMPT": CHAT_AGENT_SYSTEM_PROMPT, "QQ_MCP_URL": url + "/mcp",
                          "QQ_MCP_AUTH": "Bearer " + bridge.key})
 
+                stage = "start"
                 def run():
+                    nonlocal stage
                     runtime.start()
+                    stage = "session"
                     session = runtime.resume_session(sid) if cursor else runtime.start_session(sid)
+                    stage = "turn"
                     return session.run(prompt, time_zone="Asia/Shanghai")
 
                 try:
                     async with asyncio.timeout(agent.limits.round_timeout):
                         result = await asyncio.to_thread(run)
+                    stage = "result"
+                    if result.finish_reason == "error":
+                        # Classify locally. Never log SDK messages or session content.
+                        if any(e.get("type") == "turn/end" and "koffi" in str(e.get("data"))
+                               for e in result.events):
+                            stage = "native_module"
                     answer = result.final_response or ""
                     if result.finish_reason != "completed" or not answer.strip() or bridge.error:
                         raise RuntimeError("incomplete turn")
@@ -143,7 +167,7 @@ class Harness:
                             parsed_action="reply", final_reply=answer)
                     return ChatReplyDecision(answer, bridge.sticker)
                 except Exception as exc:
-                    log_event("harness_failed", error_type=bridge.error or type(exc).__name__,
+                    log_event("harness_failed", stage=stage, error_type=bridge.error or type(exc).__name__,
                               calls=bridge.models, executions=bridge.executions)
                     if bridge.sticker:
                         return ChatReplyDecision(bridge.sticker.caption, bridge.sticker)

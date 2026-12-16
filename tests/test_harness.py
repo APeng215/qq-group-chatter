@@ -109,3 +109,25 @@ async def test_schedule_refresh_and_legacy_history(tmp_path):
     assert "test-reminder" not in requests[0][-1]["content"]
     assert "test-reminder" in requests[1][1]["content"]
     assert requests[1][-1]["role"] == "tool"
+
+
+async def test_runtime_directory_separate_from_durable_session(tmp_path, monkeypatch):
+    from qq_group_chatter.agent import harness
+    import tempfile
+    from pathlib import Path
+
+    launch_dirs = []
+    original = harness.DeepSeekHarness
+
+    def launch(**kwargs):
+        work = Path(kwargs["runtime_cwd"])
+        assert work.is_dir() and work != Path(kwargs["cwd"])
+        assert Path(kwargs["dsh_home"]).is_relative_to(tmp_path)
+        launch_dirs.append(work)
+        return original(**kwargs)
+
+    monkeypatch.setattr(harness, "runtime_directory", tempfile.TemporaryDirectory)
+    monkeypatch.setattr(harness, "DeepSeekHarness", launch)
+    await test_native_resume_and_tools(tmp_path)
+    assert len(set(launch_dirs)) == 3
+    assert all(not folder.exists() for folder in launch_dirs)
