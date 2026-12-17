@@ -449,3 +449,11 @@ Harness 管理工具循环、会话续接和原生自动压缩。模型调用继
 本机回环接口使用每轮临时认证，MCP 仅桥接当前神奈注册的工具。定时任务仍由原调度器运行。工具调用中断不会自动切到旧引擎重做。SDK 保存的是生成记录，QQ 实际送达情况应核对 `reply_sent` 和 `task_delivery`。检查 `harness_turn` 的 resumed、appended、compressed、calls、executions 和 `model_response` 的 prompt_tokens，失败时查询 `harness_failed`。SDK 每轮启动和恢复有额外耗时。
 
 回退时设置 `CHAT_ENGINE=legacy` 并重启 NoneBot。重新启用时改回 `harness` 并重启。两种引擎共用原有短期记忆、Mem0、归档及定时任务，无需倒回数据库。旧版看不到 Harness 独有的工具历史和摘要。独立会话数据放在 `MEM0_DIR/harness/`（默认 `.mem0/harness/`），含私密内容，按运行数据管理，不提交或公开。压缩只缩短模型输入，不清理磁盘上的历史文件。
+
+### 切换本机 Milky 网关
+
+默认 `QQ_TRANSPORT=onebot`，沿用 NapCat。切换前保留原配置，确认本机网关已登录同一个 QQ 账号并启用 Milky 正向 WebSocket 和 HTTP API。网关仅监听 127.0.0.1，端口默认 3010。将双方一致的密钥配置到本地环境变量或未提交的 `.env` 中的 `MILKY_ACCESS_TOKEN`，按需设置 `MILKY_PORT`。神奈通过 Authorization 请求头鉴权。网关的 QQ 登录及签名由网关独立管理。
+
+停止旧网关后将 `QQ_TRANSPORT` 改为 `milky` 并重启神奈。检查 `milky_connected` 和后续自然到达的消息事件。每次仅注册一个适配器，断线自动重连，不自动切换网关。回退时停用 Milky 网关，恢复 `QQ_TRANSPORT=onebot` 和原网关，重启神奈并确认 `onebot_connected`。保留原记忆、会话与定时任务。跨网关的历史消息引用无法保证匹配，Milky 不提供群荣誉查询，部分资料字段可能缺失。
+
+运行 `python -m pytest -q tests/test_milky.py` 使用模拟网关验证，无需真实 QQ 登录。

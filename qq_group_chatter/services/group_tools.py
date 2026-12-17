@@ -141,7 +141,10 @@ class GroupTools:
             params.update(user_id=int(arguments["user_id"]), no_cache=True)
         if action == "get_group_honor_info":
             params["type"] = arguments.get("type", "all")
-        data = await bot.call_api(action, **params)
+        try:
+            data = await bot.call_api(action, **params)
+        except NotImplementedError:
+            return {"error": "unsupported_api", "message": "当前 QQ 接入方式不支持这项查询。"}
         if action == "get_group_info":
             return _pick(data, ("group_id", "group_name", "member_count", "max_member_count"))
         if action == "get_group_member_info":
