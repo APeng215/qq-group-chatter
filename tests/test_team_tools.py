@@ -51,7 +51,7 @@ async def test_invalid_targets_and_private_calls_do_not_write(tmp_path):
     assert not service.path.exists()
 
 
-async def test_summon_real_mentions_skips_departed_members_and_deduplicates(tmp_path):
+async def test_consecutive_summons_skip_departed_members_without_cooldown(tmp_path):
     bot = Bot()
     service = TeamTools(tmp_path / "roster.json", lambda _: bot)
     for uid in ("1", "2"):
@@ -61,8 +61,8 @@ async def test_summon_real_mentions_skips_departed_members_and_deduplicates(tmp_
     assert results[0]["mentioned_user_ids"] == ["1"]
     assert results[0]["skipped_user_ids"] == ["2"]
     assert results[0]["skipped_names"] == ["小红"]
-    assert results[1]["error"] == "cooldown"
-    assert len(bot.sent) == 1
+    assert results[1]["sent"] and results[1]["mentioned_user_ids"] == ["1"]
+    assert len(bot.sent) == 2
     assert bot.sent[0]["group_id"] == 100
     assert bot.sent[0]["message"][0] == {"type": "at", "data": {"qq": "1"}}
 
@@ -75,8 +75,10 @@ async def test_empty_roster_and_send_failure(tmp_path):
     bot.fail = True
     with pytest.raises(TimeoutError):
         await service.summon(context=context())
-    assert (await service.summon(context=context()))["error"] == "cooldown"
     assert len(bot.sent) == 1
+    bot.fail = False
+    assert (await service.summon(context=context()))["sent"]
+    assert len(bot.sent) == 2
 
 
 async def test_tool_schema_rejects_cross_group_or_at_all(tmp_path):
