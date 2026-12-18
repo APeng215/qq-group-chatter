@@ -538,3 +538,35 @@ async def test_archive_rerank_keeps_old_highly_relevant_record_above_recent_weak
     records = await service.search("苹果", context(), now=2000.0, limit=2)
 
     assert [record.message_id for record in records] == ["old", "new"]
+
+
+async def test_archive_search_waits_for_inflight_storage_write():
+    import asyncio
+    from threading import Event
+
+    writing = Event()
+    finish_write = Event()
+    search_called = Event()
+
+    class LocalStore(FakeMem0Client):
+        def add(self, *args, **kwargs):
+            writing.set()
+            assert finish_write.wait(5)
+            return super().add(*args, **kwargs)
+
+        def search(self, *args, **kwargs):
+            search_called.set()
+            assert finish_write.is_set()
+            return super().search(*args, **kwargs)
+
+    service = ConversationArchiveService(mem0_client=LocalStore())
+    write = asyncio.create_task(service.enqueue_message(message()))
+    read = None
+    try:
+        assert await asyncio.to_thread(writing.wait, 2)
+        read = asyncio.create_task(service.search("旧聊天", context()))
+        assert not await asyncio.to_thread(search_called.wait, 0.1)
+    finally:
+        finish_write.set()
+        await asyncio.gather(write, *([read] if read is not None else []))
+    assert search_called.is_set()

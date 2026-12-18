@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import math
 from dataclasses import replace, asdict
+from threading import Lock
 from time import time
 from typing import Any
 
@@ -37,6 +38,7 @@ class ConversationArchiveService:
         max_messages_per_conversation: int = 5000,
     ):
         self._mem0 = mem0_client
+        self._storage_lock = Lock()
         self._enabled = enabled
         self._top_k = max(1, int(top_k))
         self._candidate_k = max(self._top_k, int(candidate_k))
@@ -86,7 +88,7 @@ class ConversationArchiveService:
             return []
         resolved_limit = max(1, int(limit or self._top_k))
         try:
-            raw = await asyncio.to_thread(
+            raw = await self._storage_call(
                 self._mem0.search,
                 user_message,
                 filters={
@@ -125,7 +127,7 @@ class ConversationArchiveService:
         if not semantic_hits:
             return []
         try:
-            raw = await asyncio.to_thread(
+            raw = await self._storage_call(
                 self._mem0.get_all,
                 filters={
                     "user_id": _archive_user_id(context.conversation_id),
@@ -184,7 +186,7 @@ class ConversationArchiveService:
 
     async def _write_message(self, message: ChatMessage) -> None:
         conversation_type = _conversation_type_from_id(message.conversation_id)
-        await asyncio.to_thread(
+        await self._storage_call(
             self._mem0.add,
             [{"role": message.role, "content": message.content}],
             user_id=_archive_user_id(message.conversation_id),
@@ -208,7 +210,7 @@ class ConversationArchiveService:
     async def _prune_old_messages(self, conversation_id: str) -> None:
         if self._max_messages_per_conversation <= 0:
             return
-        raw = await asyncio.to_thread(
+        raw = await self._storage_call(
             self._mem0.get_all,
             filters={
                 "user_id": _archive_user_id(conversation_id),
@@ -224,7 +226,16 @@ class ConversationArchiveService:
         for record in sorted(records, key=_archive_record_sort_key)[:overflow]:
             memory_id = record.get("id")
             if memory_id is not None:
-                await asyncio.to_thread(self._mem0.delete, str(memory_id))
+                await self._storage_call(self._mem0.delete, str(memory_id))
+
+    async def _storage_call(self, method, *args, **kwargs):
+        def call():
+            # Local Qdrant updates its payloads and vector arrays separately.
+            # Keep the lock in the worker until it finishes, even if the caller is cancelled.
+            with self._storage_lock:
+                return method(*args, **kwargs)
+
+        return await asyncio.to_thread(call)
 
     async def _close_mem0(self) -> None:
         await _call_close(getattr(self._mem0, "close", None))
