@@ -144,3 +144,5 @@ python -c "from qq_group_chatter.app import create_default_mem0_client; c=create
 
 - 用户要求代码更新完成后主动测试并部署到 SSH 别名 `shennai` 的 `D:\qq-group-chatter`，无需再次提醒。若用户指定仅本地修改或暂不部署，以当次要求为准。
 - 部署前核对服务器版本和工作区，保留服务器配置、运行数据及本地修改。沿用现有 `QQGroupChatter-NoneBot` 计划任务，优雅停止后启动，验证进程、控制台和 OneBot 连接。不要向真实群发送测试消息。
+
+- 服务器重启、QQ 自动登录、NeroNet、桌面「开机自启」及离线模型缓存的维护与验收见 [Windows 无人值守恢复记录](docs/windows-startup.md)。修改开机任务或部署启动脚本前先核对该记录。
