@@ -427,17 +427,10 @@ async def _handle_regular_chat(
     text: str,
     orchestrator: ChatOrchestrator,
 ) -> None:
-    async def on_search_start(notice: str) -> None:
-        try:
-            await bot.send(event, notice)
-        except Exception as exc:
-            record_error("web_search_notice_send", exc)
-
     attachments = _image_attachments_from_event(event)
     reply = await orchestrator.handle_message(
         context=context,
         user_message=text,
-        on_search_start=on_search_start,
         **({"attachments": attachments} if attachments else {}),
     )
     if reply:

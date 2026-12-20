@@ -515,7 +515,7 @@ async def test_send_reply_logs_error_and_does_not_record_when_send_fails(monkeyp
     assert recorded_errors == [{"stage": "send_reply", "exc": error}]
 
 
-async def test_regular_chat_sends_llm_search_notice_before_final_reply():
+async def test_regular_chat_sends_only_final_search_reply():
     bot = FakeBot()
     orchestrator = FakeOrchestrator()
     source_event = event(to_me=True)
@@ -529,7 +529,6 @@ async def test_regular_chat_sends_llm_search_notice_before_final_reply():
     )
 
     assert [item["message"] for item in bot.sent] == [
-        "我查一下再回你。",
         "搜索最终答案",
     ]
     assert orchestrator.recorded[0].content == "搜索最终答案"
@@ -550,7 +549,6 @@ async def test_search_phrase_goes_through_regular_chat():
 
     assert orchestrator.handle_calls[0]["user_message"] == "搜一下 DeepSeek 最新消息"
     assert [item["message"] for item in bot.sent] == [
-        "我查一下再回你。",
         "搜索最终答案",
     ]
 
