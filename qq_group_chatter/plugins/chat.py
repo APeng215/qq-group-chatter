@@ -428,8 +428,12 @@ async def _handle_regular_chat(
     orchestrator: ChatOrchestrator,
 ) -> None:
     attachments = _image_attachments_from_event(event)
+    async def send_search_notice(text: str) -> None:
+        await bot.send(event, text)
+
     reply = await orchestrator.handle_message(
         context=context,
+        on_search_start=send_search_notice if context.conversation_type == "group" else None,
         user_message=text,
         **({"attachments": attachments} if attachments else {}),
     )

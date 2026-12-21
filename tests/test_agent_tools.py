@@ -25,7 +25,7 @@ class Model:
 
 async def run(model, registry, **kwargs):
     return await run_tools(model, registry, kwargs.pop("limits", AgentLimits()), prompt="hello",
-        system_prompt="system", context=SimpleNamespace(round_id="round"), **kwargs)
+        system_prompt="system", context=SimpleNamespace(round_id="round", conversation_type="group"), **kwargs)
 
 async def test_tools_continue_cache_and_keep_reasoning_private():
     executed = []
@@ -34,7 +34,7 @@ async def test_tools_continue_cache_and_keep_reasoning_private():
         return {"answer": query}
     registry = ToolRegistry()
     registry.register(AgentTool("web_search", "search", {"type": "object", "required": ["query"]}, tool))
-    model = Model([( "", [call("web_search", {"query": "one"})]),
+    model = Model([( "我去翻翻第一条～", [call("web_search", {"query": "one"})]),
                    ("", [call("web_search", {"query": "one"}, "c2")]),
                    ("", [call("web_search", {"query": "two"}, "c3")]), ("final", [])])
     notices = []
@@ -294,7 +294,7 @@ async def test_existing_wake_word_is_not_a_new_agreement(tmp_path, monkeypatch, 
     assert ("小奈" in store.words(9, 1)) == (not bare)
 
 
-async def test_only_web_tools_notify_during_mixed_round():
+async def test_only_search_not_fetch_notifies_during_mixed_round():
     registry = ToolRegistry()
     async def execute():
         return {"ok": True}
@@ -302,9 +302,9 @@ async def test_only_web_tools_notify_during_mixed_round():
     for name in names:
         registry.register(AgentTool(name, name, {"type": "object"}, execute))
     notices = []
-    model = Model([("正在操作", [call(name, {}, str(i))]) for i, name in enumerate(names)] + [("好啦", [])])
+    model = Model([("我去找找原文～" if name == "web_search" else "正在操作", [call(name, {}, str(i))]) for i, name in enumerate(names)] + [("好啦", [])])
     assert await run(model, registry, on_search_start=lambda text: notices.append((len(model.messages), text))) == "好啦"
-    assert notices == [(4, "等我查查。")]
+    assert notices == [(5, "我去找找原文～")]
 
 
 async def test_rephrasing_hidden_tool_name_never_repeats_writes():

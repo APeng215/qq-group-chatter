@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager, nullcontext
 import hmac
-import inspect
 import json
 import secrets
 import time
@@ -18,6 +17,7 @@ from starlette.responses import Response
 import uvicorn
 
 from qq_group_chatter.models import StickerReply
+from .search_notice import SearchNotice
 from .deepseek_llm import ToolModelResponse
 from qq_group_chatter.observability import LLM_LATENCY_SECONDS, log_event, observe_duration
 
@@ -95,7 +95,7 @@ class TurnBridge:
     def __init__(self, agent, context, prompt, transient, images, notice):
         self.llm, self.registry, self.limits = agent._llm, agent.tools, agent.limits
         self.context, self.prompt, self.transient = context, prompt, transient
-        self.images, self.notice = images, notice
+        self.images, self.notice = images, SearchNotice(context, notice)
         self.key = secrets.token_hex(32)
         self.models = self.executions = 0
         self.cache = {}
@@ -134,14 +134,8 @@ class TurnBridge:
             fields["action"] = args["action"]
         start = time.monotonic()
         log_event("tool_started", **fields)
-        if name in ("web_search", "web_fetch") and self.notice:
-            notice, self.notice = self.notice, None
-            try:
-                result = notice("等我查查。")
-                if inspect.isawaitable(result):
-                    await result
-            except Exception as exc:
-                log_event("search_notice_failed", error_type=type(exc).__name__)
+        if name == "web_search":
+            await self.notice.before_search(self.allowed[name], args)
         try:
             async with asyncio.timeout(self.limits.tool_timeout):
                 value = await self.registry.call(name, args, context=self.context)
@@ -194,6 +188,7 @@ class TurnBridge:
                 definition = t.definition()
                 definition["function"]["name"] = PREFIX + name
                 definitions.append(definition)
+            self.notice.describe(definitions, PREFIX + "web_search")
         else:
             system = body.get("system", "")
             if isinstance(system, list):
@@ -220,6 +215,8 @@ class TurnBridge:
             raise ValueError("unregistered tool")
         if reply.finish_reason == "length" or not (reply.content or reply.tool_calls):
             raise ValueError("incomplete model response")
+        if ordinary:
+            reply = self.notice.prepare(reply, PREFIX + "web_search")
         return Response(event_stream(self.llm.model, reply), media_type="text/event-stream")
 
     async def __call__(self, scope, receive, send):

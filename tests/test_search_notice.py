@@ -1,0 +1,98 @@
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+
+from qq_group_chatter.agent.chat_agent import ChatAgent
+from qq_group_chatter.agent.deepseek_llm import ToolModelResponse
+from qq_group_chatter.agent.harness import Harness
+from qq_group_chatter.models import LongTermMemoryBundle
+from qq_group_chatter.orchestrator import ChatOrchestrator
+from qq_group_chatter.plugins import chat
+from qq_group_chatter.services.deepseek_search import DeepSeekSearchClient
+from qq_group_chatter.services.short_term_memory import ShortTermMemoryService
+
+
+@pytest.mark.parametrize("engine", ["harness", "legacy"])
+@pytest.mark.parametrize("case", [
+    "mixed", "field", "missing", "invalid_notice", "bad_query", "multi", "fetch",
+    "private", "chat", "send_failed",
+])
+async def test_search_from_qq_event(tmp_path, monkeypatch, engine, case):
+    class Event(SimpleNamespace):
+        def get_plaintext(self):
+            return "神奈，今晚流星雨几点开始？"
+
+    private = case == "private"
+    monkeypatch.setattr(chat, "PrivateMessageEvent" if private else "GroupMessageEvent", Event)
+    event = Event(message_type="private" if private else "group", to_me=True, self_id=654321,
+                  group_id=888888, user_id=123456, message_id="m1", time=1700000000,
+                  sender=SimpleNamespace(card="alice", nickname="alice"))
+    timeline, requests = [], []
+    wait = "我去翻翻今晚的流星预报～"
+    final = "今晚十点开始。"
+    url = "https://example.org/sky"
+
+    async def send(event, message):
+        await asyncio.sleep(0)
+        timeline.append(message)
+        if case == "send_failed" and message == wait:
+            raise RuntimeError("simulated send failure")
+        return {"message_id": len(timeline)}
+
+    def backend(request):
+        data = json.loads(request.content)
+        if request.url.path.endswith("/search"):
+            timeline.append(("search", data))
+            return httpx.Response(200, json={"results": []})
+        timeline.append(("fetch", data))
+        return httpx.Response(200, json={"content": "sky"})
+
+    async def invoke(messages, *, tools, **kwargs):
+        requests.append(messages)
+        step = len(requests)
+        calls, content = [], final
+        if case != "chat" and (step == 1 or (case == "multi" and step == 2)):
+            tool = "web_fetch" if case == "fetch" else "web_search"
+            name = ("mcp__qq__" if engine == "harness" else "") + tool
+            schema = next(t["function"]["parameters"] for t in tools if t["function"]["name"] == name)
+            if step == 1:
+                assert ("notice" in schema["properties"]) == (not private and case != "fetch")
+            args = {"query": "流星雨" if step == 1 else "观测时间"}
+            content = wait if step == 1 else "我再翻翻～"
+            if case == "fetch":
+                args = {"url": url}
+            elif case == "bad_query":
+                args = {"query": " "}
+            elif case in ("field", "invalid_notice", "missing"):
+                content = ""
+                if case != "missing":
+                    args["notice"] = wait if case == "field" else "[CQ:at,qq=all]"
+            calls = [dict(id=f"call_{step}", type="function", function=dict(
+                name=name, arguments=json.dumps(args, ensure_ascii=False)))]
+        return ToolModelResponse(content, calls, "private reasoning", "tool_calls" if calls else "stop", None)
+
+    monkeypatch.setenv("WEB_SEARCH_MAX_RESULTS", "5")
+    history = ShortTermMemoryService()
+    memory = SimpleNamespace(search=AsyncMock(return_value=LongTermMemoryBundle([], [])),
+                             enqueue_ingestion=AsyncMock())
+    model = SimpleNamespace(model="deepseek-flash", ainvoke_messages=invoke, trace_store=None)
+    agent = ChatAgent(model, harness=Harness(history, tmp_path) if engine == "harness" else None)
+    for tool in DeepSeekSearchClient("test", transport=httpx.MockTransport(backend)).tools():
+        agent.tools.register(tool)
+    orchestrator = ChatOrchestrator(short_term_memory=history, long_term_memory=memory, chat_agent=agent)
+    await chat._handle_message_event(SimpleNamespace(send=send), event, orchestrator)
+
+    expected = [wait] if case in ("mixed", "field", "multi", "send_failed") else []
+    if case == "fetch":
+        expected.append(("fetch", {"url": url}))
+    elif case not in ("chat", "bad_query"):
+        for query in (["流星雨", "观测时间"] if case == "multi" else ["流星雨"]):
+            expected.append(("search", {"query": query, "count": 5, "need_content": True}))
+    assert timeline == [*expected, final]
+    assert len(requests) == {"chat": 1, "multi": 3}.get(case, 2)
+    recent = await history.get_recent(chat._context_from_event(event).conversation_id)
+    assert [m.content for m in recent if m.role == "assistant"] == [final]

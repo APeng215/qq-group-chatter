@@ -285,7 +285,7 @@ class ChatOrchestrator:
         if self._web_search is None:
             return "我现在没法联网搜索，稍后再试。"
 
-        if on_search_start is not None:
+        if context.conversation_type == "group" and decision.notice and on_search_start is not None:
             try:
                 result = on_search_start(decision.notice)
                 if _is_awaitable(result):

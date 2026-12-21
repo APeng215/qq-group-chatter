@@ -1,4 +1,5 @@
 from __future__ import annotations
+from qq_group_chatter.agent.search_notice import clean_notice
 from qq_group_chatter.models import reference_text
 
 import json
@@ -58,7 +59,7 @@ class ChatReplyDecision:
 
 @dataclass(frozen=True)
 class WebSearchDecision:
-    notice: str
+    notice: str | None
     query: str
 
 
@@ -81,14 +82,14 @@ def parse_chat_decision(raw: str) -> ChatDecision | None:
             return None
         return ChatReplyDecision(content=content)
     if action == "web_search":
-        if set(data) != {"action", "notice", "query"}:
+        if set(data) - {"action", "notice", "query"}:
             return None
-        notice = _clean_field(data.get("notice"))
+        notice = clean_notice(data.get("notice"))
         query = _clean_field(data.get("query"))
-        if not notice or not query:
+        if not query or _looks_like_template_leak(query):
             return None
-        if _looks_like_template_leak(notice) or _looks_like_template_leak(query):
-            return None
+        if notice and (_looks_like_template_leak(notice) or notice == query):
+            notice = None
         return WebSearchDecision(notice=notice, query=query)
     return None
 

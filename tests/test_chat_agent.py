@@ -835,15 +835,22 @@ def test_parse_chat_decision_accepts_web_search_json():
     )
 
 
+def test_valid_search_does_not_require_a_usable_notice():
+    for raw in [
+        '{"action":"web_search","query":"DeepSeek"}',
+        '{"action":"web_search","notice":"","query":"DeepSeek"}',
+        '{"action":"web_search","notice":"<神奈要先发给对方的等待提示>","query":"DeepSeek"}',
+        '{"action":"web_search","notice":"神奈要先发给对方的等待提示","query":"DeepSeek"}',
+    ]:
+        assert parse_chat_decision(raw) == WebSearchDecision(notice=None, query="DeepSeek")
+
+
 def test_parse_chat_decision_rejects_invalid_json_or_schema():
     invalid_replies = [
         "普通回复",
         '{"action":"reply","content":""}',
         '{"action":"reply","content":"普通回复","extra":1}',
-        '{"action":"web_search","notice":"","query":"DeepSeek"}',
         '{"action":"web_search","notice":"我查一下","query":""}',
-        '{"action":"web_search","notice":"<神奈要先发给对方的等待提示>","query":"DeepSeek"}',
-        '{"action":"web_search","notice":"神奈要先发给对方的等待提示","query":"DeepSeek"}',
         '{"action":"web_search","notice":"我查一下","query":"适合搜索的查询词"}',
         '{"action":"unknown","content":"普通回复"}',
     ]

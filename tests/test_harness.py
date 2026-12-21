@@ -21,7 +21,7 @@ async def test_native_resume_and_tools(tmp_path):
             assert any(t["function"]["name"] == "mcp__qq__web_search" for t in tools)
             calls = [dict(id="call_test", type="function", function=dict(
                 name="mcp__qq__web_search", arguments="{}"))]
-        return ToolModelResponse("" if calls else "done", calls, "reason",
+        return ToolModelResponse("我翻翻今天的消息～" if calls else "done", calls, "reason",
             "tool_calls" if calls else "stop", None, {"prompt_tokens": 3000})
 
     async def search():
@@ -43,7 +43,7 @@ async def test_native_resume_and_tools(tmp_path):
             long_term_memory=LongTermMemoryBundle([], []), on_search_start=notices.append,
             conversation_archive=[ConversationArchiveRecord(f"transient-{i}", "user", "1", "t", "x", 1)])
         assert answer.content == "done"
-    assert executions == [1] and len(notices) == 1
+    assert executions == [1] and notices == ["我翻翻今天的消息～"]
     assert len(requests) == 4
     assert "transient-0" in str(requests[1]) and "transient-0" not in str(requests[2])
     assert "observed" in str(requests[2]) and str(requests[2]).count("done") == 1

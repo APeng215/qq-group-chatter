@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import time
 from itertools import count
 from dataclasses import dataclass
 from typing import Any
 
+from qq_group_chatter.agent.search_notice import SearchNotice
 from qq_group_chatter.agent.tools import ToolRegistry, setting
 from qq_group_chatter.models import StickerReply
 from qq_group_chatter.observability import LLM_LATENCY_SECONDS, observe_duration, log_event
@@ -37,7 +37,7 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
     messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}]
     cache: dict[str, str] = {}
     executions = 0
-    noticed = False
+    notice = SearchNotice(context, on_search_start)
     internal_names = set()
     rephrase = False
     last_trace = None
@@ -64,6 +64,7 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                 with observe_duration(metric=LLM_LATENCY_SECONDS, labels={"component": "chat_agent"},
                                       log_name="llm_call", log_fields={"component": "chat_agent"}):
                     definitions = registry.definitions()
+                    notice.describe(definitions)
                     if bare_call:
                         definitions = [t for t in definitions if t["function"]["name"] != "group_keywords"]
                     # Refresh read-only state without mutating the chat history or replaying actions.
@@ -105,6 +106,7 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                         break
                     record("retry", fallback_reason="empty_or_truncated_response")
                     continue
+                result = notice.prepare(result)
                 messages.append(result.assistant_message())
                 records = []
                 for index, call in enumerate(result.tool_calls, 1):
@@ -138,15 +140,8 @@ async def run_tools(llm, registry: ToolRegistry, limits: AgentLimits, *, prompt:
                             if name == "scheduled_task" and arguments.get("action") in ("list", "create", "update", "cancel"):
                                 fields["action"] = arguments["action"]
                             log_event("tool_started", **fields)
-                            if name in {"web_search", "web_fetch"} and not noticed:
-                                noticed = True
-                                if on_search_start:
-                                    try:
-                                        notice = on_search_start("等我查查。")
-                                        if inspect.isawaitable(notice):
-                                            await notice
-                                    except Exception:
-                                        pass
+                            if name == "web_search":
+                                await notice.before_search(registry.tools.get(name), arguments)
                             async with asyncio.timeout(limits.tool_timeout):
                                 value = await registry.call(name, arguments, context=context)
                             outcome = "error" if isinstance(value, dict) and "error" in value else "returned"
