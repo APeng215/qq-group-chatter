@@ -43,9 +43,26 @@ if on_message is not None:
         await _handle_message_event(bot, event, orchestrator)
 
 
-async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: ChatOrchestrator) -> None:
+async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: ChatOrchestrator,
+                                *, proposal_trial=None) -> None:
     text = _message_text_from_event(event)
     if not should_record_message(event, text):
+        return
+    # Explicit offline injection only. The production matcher never supplies a trial.
+    if proposal_trial is not None and proposal_trial.active and text.startswith(("神奈需求", "查看方案", "批准方案")):
+        segments = event.original_message
+        if (len(segments) != 1 or segments[0].type != "text" or event.reply is not None
+                or event.self_id != int(bot.self_id)):
+            return
+        if (isinstance(event, GroupMessageEvent) and event.message_type == "group"
+                and text.startswith("神奈需求")):
+            answer = await proposal_trial.request(event, text)
+        elif (isinstance(event, PrivateMessageEvent) and event.message_type == "private"
+              and not hasattr(event, "group_id") and not text.startswith("神奈需求")):
+            answer = proposal_trial.review(event, text)
+        else:
+            return
+        await bot.send(event, answer)
         return
     context = _context_from_event(event)
     if context is None:
