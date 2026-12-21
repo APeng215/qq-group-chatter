@@ -64,6 +64,7 @@ class Proposal:
     expires: int
     target: str = TARGET
     feature: Feature | None = None
+    baseline: str = ""
 
     def digest(self) -> str:
         data = json.dumps(asdict(self), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -141,6 +142,7 @@ class RSITrial:
         self.version = 0
         self.inbox = FakeInbox()
         self.drafts: dict[str, Draft] = {}
+        self.publisher = None
 
         # Only a successfully delivered private preview can identify a confirmation.
         self.previews: dict[tuple[int, int, int], tuple[str, int, str] | None] = {}
@@ -162,11 +164,11 @@ class RSITrial:
         candidates = [p for p in self._current(event.self_id) if p.group == event.group_id]
         return await self._conversation(event, text, candidates)
 
-    async def _conversation(self, event, text, candidates, *, binding=None, bot=None):
+    async def _conversation(self, event, text, candidates, *, binding=None, bot=None, decision=None):
         private = event.message_type == "private"
         source = (event.self_id, None if private else event.group_id, event.user_id, event.message_id)
         base, before = self.release.live
-        choice = await self._interpret(RSI_PROMPT + PLAN_PROMPT + (PRIVATE_PROMPT if private else ""),
+        choice = decision if decision is not None else await self._interpret(RSI_PROMPT + PLAN_PROMPT + (PRIVATE_PROMPT if private else ""),
             message=text, before=before, choices=dict(COPY), openings=dict(OPENINGS), endings=dict(ENDINGS),
             quoted_version=binding[1] if binding else None,
             candidates=[dict(version=p.version, feature=p.feature.spec()) if p.feature else
@@ -195,6 +197,8 @@ class RSITrial:
             return "没有执行这条 RSI 方案。" if binding else None
         fields = set(choice) - {"revise"}
         feature = None
+        if self.publisher and fields != {"feature"}:
+            return "没有执行变更。"
         if fields == {"feature"}:
             feature = Feature.parse(choice["feature"])
             if feature is None:
@@ -229,7 +233,8 @@ class RSITrial:
         plan = Proposal(uuid4().hex, self.version, *source,
                         "新增工具草稿" if feature else "调整新成员欢迎语", base, before,
                         preset, after, int(self.clock()) + 900,
-                        target=DRAFT_TARGET if feature else TARGET, feature=feature)
+                        target=DRAFT_TARGET if feature else TARGET, feature=feature,
+                        baseline=self.publisher.revision if self.publisher else "")
         self.pending[plan.id] = (plan, plan.digest())
         try:
             mid = await self.inbox.deliver(plan.bot, self.admin_id, self._preview(plan))
@@ -237,11 +242,21 @@ class RSITrial:
             mid = None
         if not self._bind(plan, mid):
             return f"RSI 模拟方案 v{plan.version} 已生成，未确认私聊送达。"
+        if self.publisher:
+            return f"RSI 方案 v{plan.version} 已私聊送达，等待确认。"
         if feature:
             return f"RSI 模拟方案 v{plan.version} · {feature.description}。已模拟私聊送达，待确认。"
         return f"RSI 模拟方案 v{plan.version} 拟将欢迎语改为「{plan.after}」。已模拟私聊送达，待确认。"
 
     def _preview(self, plan):
+        if self.publisher:
+            previous = self.publisher.catalog.get(plan.feature.name)
+            action = "更新" if previous else "新增"
+            old = f"原功能 {previous['feature']['description']}\n" if previous else ""
+            return (f"RSI {action}工具 v{plan.version} · {plan.baseline[:8] or '初始版本'}\n{old}{plan.after}\n"
+                    "确认后自动编写、测试、修复，向 GitHub 神奈仓库 codex/rsi-tools 分支推送"
+                    "工具源码、说明和示例并上线，所有会话可用。请核对无隐私信息。"
+                    "15 分钟内引用本条消息确认，仅一次。")
         if plan.feature:
             return (f"RSI 新工具草稿 v{plan.version} · 基线 {plan.base}\n{plan.after}\n"
                     f"剩余 {int(plan.expires-self.clock())} 秒。引用确认只允许生成源码和测试草稿，"
@@ -303,6 +318,10 @@ class RSITrial:
             return "RSI 方案或基线已变化，请重新提案。"
         # Consume before any model call so concurrent confirmations cannot run twice.
         del self.pending[key]
+        if self.publisher:
+            if plan.target != DRAFT_TARGET or not plan.feature:
+                return "不支持该变更。"
+            return await self.publisher.publish(plan.feature, plan.baseline, self._interpret, bot_id)
         if plan.feature is None:
             return self.release.run(plan)
         if plan.target != DRAFT_TARGET:

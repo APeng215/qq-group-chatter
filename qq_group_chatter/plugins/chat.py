@@ -48,6 +48,9 @@ async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: Cha
     text = _message_text_from_event(event)
     if not should_record_message(event, text):
         return
+    live = getattr(orchestrator, "live_rsi", None)
+    if live and isinstance(event, PrivateMessageEvent) and await live.handle_confirmation(bot, event, text):
+        return
     # Only offline replay passes an RSI instance. Reuse normal wake-up checks.
     if rsi is not None and rsi.active and should_reply_to_message(event):
         if (event.self_id == int(bot.self_id)

@@ -355,6 +355,14 @@ def create_default_application(
         web_search=web_search,
         image_service=image_service,
     )
+    admin_id = _read_int("RSI_ADMIN_QQ", 0)
+    if setting("RSI_ENABLED", "false").lower() == "true" and admin_id > 0:
+        from qq_group_chatter.services.rsi_live import LiveRSI
+        live = LiveRSI(admin_id, resolved_chat_llm,
+                       Path(setting("MEM0_DIR", ".mem0")) / "rsi", setting("RSI_NODE", ""))
+        for tool in live.tools():
+            tools.register(tool)
+        orchestrator.live_rsi = live
     for tool in TeamTools(record_sent_message=orchestrator.record_sent_message).tools():
         tools.register(tool)
     weather = Weather(record_sent_message=orchestrator.record_sent_message, llm=resolved_chat_llm)

@@ -18,3 +18,5 @@ build/
 
 tools.json
 /todo/
+
+rsi-runtime/node_modules/
