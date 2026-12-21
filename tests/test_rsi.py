@@ -276,3 +276,123 @@ async def test_another_group_cannot_discuss_or_replace_plan(trial):
 async def test_only_registered_parts_and_exact_fields(trial, choice):
     await enter(trial, REQUEST, choice)
     assert not trial.pending and not trial.inbox.messages
+
+
+VOTE = {
+    "name": "vote_count",
+    "description": "统计各选项票数，按票数降序、同票按名称升序输出，忽略空票。",
+    "cases": [
+        {"input": {"votes": ["乙", "甲", "乙", ""]}, "expected": "乙 2，甲 1"},
+        {"input": {"votes": []}, "expected": "暂无投票"},
+    ],
+}
+VOTE_SOURCE = """def transform(data):
+    counts = {}
+    for item in data["votes"]:
+        option = item.strip()
+        if option:
+            counts[option] = counts.get(option, 0) + 1
+    ranking = sorted((-count, name) for name, count in counts.items())
+    return "，".join(f"{name} {-neg}" for neg, name in ranking) or "暂无投票"
+"""
+
+
+async def feature_request(trial):
+    response = await enter(trial, "神奈，以后能不能帮我们数票，票多的排前面？",
+                           {"feature": VOTE}, uid=102)
+    assert VOTE["description"] in response
+    assert len(trial.inbox.messages) == 1
+    preview = trial.inbox.messages[0][2]
+    assert all(case["expected"] in preview for case in VOTE["cases"])
+    assert not trial.drafts
+    assert trial.model.ainvoke.await_count == 1
+    return next(iter(trial.pending))
+
+
+async def test_new_tool_authored_after_bound_confirmation_only(trial):
+    key = await feature_request(trial)
+    _, digest = trial.pending[key]
+    assert await confirm(trial, quote=1, uid=102) is None
+    assert "引用" in await confirm(trial, quote=None)
+    assert not trial.drafts and not trial.release.steps
+    trial.model.ainvoke.side_effect = [json.dumps({"confirm": True}), json.dumps({"source": VOTE_SOURCE})]
+    reply = await confirm(trial, quote=1)
+    assert "静态检查通过" in reply
+    assert json.loads(trial.model.ainvoke.await_args.args[0]) == {"approved_feature": VOTE}
+    draft = trial.drafts[key]
+    assert draft.digest == digest and draft.patch.count("new file mode") == 2
+    assert "def transform(data)" in draft.patch and "def factory()" in draft.patch
+    assert "tests/test_rsi_vote_count.py" in draft.patch
+    assert "registry.call" in draft.patch and "乙 2，甲 1" in draft.patch
+    assert not trial.release.steps and not trial.release.pushed
+    trial.model.ainvoke.side_effect = None
+    assert "已处理" in await confirm(trial, quote=1)
+    assert len(trial.drafts) == 1
+
+
+@pytest.mark.parametrize("result", [
+    {"source": VOTE_SOURCE, "tests": "replace"},
+    {"source": VOTE_SOURCE, "path": "other"},
+    {"source": "invalid syntax!"},
+    {"source": "import os\n" + VOTE_SOURCE},
+    {"source": "def transform(data):\n    return data.__class__"},
+    {"source": "def transform(data):\n    return open('test')"},
+    {"source": "@decorate\n" + VOTE_SOURCE},
+    {"source": "def transform(data):\n    pass"},
+    {"source": VOTE_SOURCE + "\ntransform({})"},
+])
+async def test_reject_unapproved_code_shape_and_fields(trial, result):
+    await feature_request(trial)
+    trial.model.ainvoke.side_effect = [json.dumps({"confirm": True}), json.dumps(result)]
+    assert "失败" in await confirm(trial, quote=1)
+    assert not trial.drafts and not trial.release.steps and not trial.pending
+
+
+@pytest.mark.parametrize("changes", [
+    {"name": "../other"}, {"name": "x;else"}, {"cases": []},
+    {"cases": [{"input": {}, "expected": "A"}, {"input": {}, "expected": "B"}]},
+    {"target": "other"}, {"description": "[CQ:at,qq=all]"}, {"source": VOTE_SOURCE},
+])
+async def test_reject_invalid_feature_spec_before_preview(trial, changes):
+    await enter(trial, REQUEST, {"feature": {**VOTE, **changes}})
+    assert not trial.pending and not trial.inbox.messages
+
+
+async def test_revised_feature_replaces_prior_confirmation(trial):
+    old = await feature_request(trial)
+    updated = dict(VOTE, description="只显示获票最多的选项。", cases=[
+        {"input": {"votes": ["A", "A", "B"]}, "expected": "A"}])
+    await enter(trial, "神奈，改成只要第一名吧", {"revise": 1, "feature": updated}, mid=2)
+    assert old not in trial.pending and "已处理" in await confirm(trial, quote=1)
+    assert not trial.drafts
+    assert "只显示获票最多" in trial.inbox.messages[-1][2]
+
+
+async def test_concurrent_confirmations_only_author_once(trial):
+    key = await feature_request(trial)
+    author_calls = []
+
+    async def decide(data, **kwargs):
+        if "approved_feature" in json.loads(data):
+            author_calls.append(data)
+            await asyncio.sleep(0)
+            return json.dumps({"source": VOTE_SOURCE})
+        return '{"confirm":true}'
+
+    trial.model.ainvoke.side_effect = decide
+    await asyncio.gather(confirm(trial, quote=1), confirm(trial, quote=1))
+    assert len(author_calls) == 1 and list(trial.drafts) == [key]
+
+
+async def test_no_draft_retained_on_baseline_change(trial):
+    await feature_request(trial)
+
+    async def decide(data, **kwargs):
+        if "approved_feature" in json.loads(data):
+            trial.release.live = (1, "已变化")
+            return json.dumps({"source": VOTE_SOURCE})
+        return '{"confirm":true}'
+
+    trial.model.ainvoke.side_effect = decide
+    assert "基线" in await confirm(trial, quote=1)
+    assert not trial.drafts
