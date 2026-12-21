@@ -84,9 +84,15 @@ class ChatBotApplication:
             await self.stickers.start()
         if self.scheduled_tasks is not None:
             await self.scheduled_tasks.start()
+        delivery = getattr(getattr(self.orchestrator, "live_rsi", None), "delivery", None)
+        if delivery:
+            delivery.start()
 
     async def stop(self) -> None:
         try:
+            delivery = getattr(getattr(self.orchestrator, "live_rsi", None), "delivery", None)
+            if delivery:
+                await delivery.stop()
             if self.scheduled_tasks is not None:
                 await self.scheduled_tasks.stop()
             if self.stickers is not None:
@@ -360,6 +366,9 @@ def create_default_application(
         from qq_group_chatter.services.rsi_live import LiveRSI
         live = LiveRSI(admin_id, resolved_chat_llm,
                        Path(setting("MEM0_DIR", ".mem0")) / "rsi", setting("RSI_NODE", ""))
+        if setting("RSI_EXECUTOR", "local") == "mac":
+            from qq_group_chatter.services.mac_delivery import Delivery
+            live.delivery = Delivery(live, ".mem0/rsi")
         for tool in live.tools():
             tools.register(tool)
         orchestrator.live_rsi = live

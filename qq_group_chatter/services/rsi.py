@@ -143,6 +143,7 @@ class RSITrial:
         self.inbox = FakeInbox()
         self.drafts: dict[str, Draft] = {}
         self.publisher = None
+        self.delivery = None
 
         # Only a successfully delivered private preview can identify a confirmation.
         self.previews: dict[tuple[int, int, int], tuple[str, int, str] | None] = {}
@@ -254,7 +255,8 @@ class RSITrial:
             action = "更新" if previous else "新增"
             old = f"原功能 {previous['feature']['description']}\n" if previous else ""
             return (f"RSI {action}工具 v{plan.version} · {plan.baseline[:8] or '初始版本'}\n{old}{plan.after}\n"
-                    "确认后自动编写、测试、修复，向 GitHub 神奈仓库 codex/rsi-tools 分支推送"
+                    + ("确认后排队交给 Mac 上的 Codex " if self.delivery else "确认后")
+                    + "自动编写、测试、修复，向 GitHub 神奈仓库 codex/rsi-tools 分支推送"
                     "工具源码、说明和示例并上线，所有会话可用。请核对无隐私信息。"
                     "15 分钟内引用本条消息确认，仅一次。")
         if plan.feature:
@@ -316,6 +318,12 @@ class RSITrial:
                 or plan.digest() != digest or original != digest
                 or (plan.base, plan.before) != self.release.live):
             return "RSI 方案或基线已变化，请重新提案。"
+        if self.delivery:
+            if plan.target != DRAFT_TARGET or not plan.feature:
+                return "不支持该变更。"
+            answer = self.delivery.enqueue(plan)
+            del self.pending[key]
+            return answer
         # Consume before any model call so concurrent confirmations cannot run twice.
         del self.pending[key]
         if self.publisher:

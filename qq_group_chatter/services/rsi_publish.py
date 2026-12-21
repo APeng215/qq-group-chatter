@@ -101,7 +101,7 @@ class Publisher:
         self.catalog = {}
         if self.path.exists():
             state = json.loads(self.path.read_bytes())
-            if not isinstance(state["revision"], str) or not state["revision"].isalnum():
+            if not isinstance(state["revision"], str) or (state["revision"] or state["tools"]) and not state["revision"].isalnum():
                 raise ValueError("invalid revision")
             for name, item in state["tools"].items():
                 if Feature.parse(item["feature"]).name != name:

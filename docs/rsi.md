@@ -1,6 +1,14 @@
 # RSI 服务接入
 
-默认关闭。生产装配需要同时设置 `RSI_ENABLED=true`、`RSI_ADMIN_QQ` 为负责人的数字 QQ 号、`RSI_NODE` 为 Node 可执行文件绝对路径。在 `rsi-runtime` 用相同平台执行 `npm ci --ignore-scripts` 安装锁定的 Monty 运行器。Git 使用服务账户已有的 HTTPS 凭据，必须有本仓库写入权限。不要把凭据放进对话、提案或工具参数。
+默认关闭。生产装配需要同时设置 `RSI_ENABLED=true`、`RSI_ADMIN_QQ` 为负责人的数字 QQ 号、`RSI_NODE` 为 Node 可执行文件绝对路径。在 `rsi-runtime` 用相同平台执行 `npm ci --ignore-scripts` 安装锁定的 Monty 运行器。本地执行模式下 Git 使用服务账户已有的 HTTPS 凭据，必须有本仓库写入权限。不要把凭据放进对话、提案或工具参数。
+
+## Windows 队列与 Mac 执行器
+
+生产选择 `RSI_EXECUTOR=mac`。Windows 的 DeepSeek 负责提案和确认语义，好友私聊引用校验通过后写入 `.mem0/rsi/jobs.sqlite3`。确认前的草稿仍在内存。Mac 的用户 LaunchAgent `local.shennai.rsi` 在登录时及每分钟通过 SSH 别名 shennai 领取，休眠或关机期间任务留在服务器。FileVault 冷启动需要解锁登录，不要求打开 Codex。凭据失效时恢复 Mac 的 Codex 登录、SSH 或仓库部署密钥后会自动重试。
+
+Mac 在 `~/Library/Application Support/ShennaiRSI/current` 使用独立的执行器副本、REVISION 和本机 Monty 依赖。更新主程序时同步已审查的执行器和部署提交号。仅在上层目录使用 github_config 与本仓库专用密钥。Codex CLI 在空临时目录接收已确认的规格和上次失败信息，禁用 shell，输出结构化函数，独立进程跑固定用例。Git 只推送下述工具分支，Windows 在复验后热加载。新工具通过 rsi_run 使用，不能直接修改宿主代码。
+
+同一时间只处理队首。领取租约 15 分钟，断线重领保留已生成的代码。推送回执丢失时按父提交、任务摘要和目录树认领同一提交。服务或工具基线变化需重新提案。Windows 检查失败先恢复旧目录，再由 Mac 向分支提交还原。远端冲突时停止覆盖并通知负责人。排查时仅按 state、result 聚合计数，不打印方案、身份或密钥。下文 active.pending 仅用于本地执行模式。
 
 群聊先按现有方式唤醒神奈。正常聊天沿用 Harness 和当前模型，新增或改进工具时由模型调用 `rsi_propose`。管理员也能直接在私聊发起。候选仅对原群和管理员可见。方案送达管理员好友私聊后，引用该消息明确同意才授权这版方案。引用、身份、有效期、变更摘要和一次性由程序核验。自然语言确认仍有模型判断错误的可能。未确认的方案只保留在进程内，重启需重新提案。
 
