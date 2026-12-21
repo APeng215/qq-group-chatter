@@ -10,7 +10,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
-from qq_group_chatter.agent.tool_loop import AgentLimits, run_tools
+from qq_group_chatter.agent.limits import AgentLimits
+from qq_group_chatter.services.scheduled_generation import generate_task_text
 from qq_group_chatter.agent.tools import AgentTool, ToolRegistry, setting
 from qq_group_chatter.models import build_group_conversation_context, build_private_conversation_context
 from qq_group_chatter.observability import case_context, hash_identifier, log_event, record_error
@@ -270,7 +271,7 @@ class ScheduledTasks:
         if job["mode"] == "reminder":
             return job["text"]
         try:
-            return await run_tools(self.llm, self.read_tools, AgentLimits.from_env(),
+            return await generate_task_text(self.llm, self.read_tools, AgentLimits.from_env(),
                 system_prompt=TASK_PROMPT, context=context,
                 prompt=f"北京时间 {now():{TIME_FORMAT}}，会话类型 {context.conversation_type}\n约定的任务：{job['text']}")
         except Exception as exc:

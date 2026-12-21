@@ -70,7 +70,7 @@ async def test_manual_quote_and_reject_photo(tmp_path):
     assert "error" in await lib.collect(context=replace(c, reply_to_message_id=None))
 
 
-async def test_reaction_end_to_end_and_cooldown(tmp_path):
+async def test_reaction_end_to_end_and_cooldown(tmp_path, chat_harness):
     lib, msg = await setup(tmp_path)
     await lib.collect(context=ctx())
     with lib.db() as db:
@@ -83,10 +83,10 @@ async def test_reaction_end_to_end_and_cooldown(tmp_path):
     registry = ToolRegistry()
     for tool in lib.tools():
         registry.register(tool)
-    call = {"id":"a","type":"function","function":{"name":"sticker_react",
+    call = {"id":"a","type":"function","function":{"name":"mcp__qq__sticker_react",
             "arguments":json.dumps({"intent":"假哭","fallback":"呜"})}}
-    model = SimpleNamespace(ainvoke_messages=AsyncMock(return_value=ToolModelResponse("", [call], "", "tool_calls", None)))
-    decision = await ChatAgent(model, tools=registry).generate_reply(user_message="哈哈又歪了",context=ctx(),
+    model = SimpleNamespace(model="deepseek-flash", trace_store=None, ainvoke_messages=AsyncMock(return_value=ToolModelResponse("", [call], "", "tool_calls", None)))
+    decision = await ChatAgent(model, tools=registry, harness=chat_harness).generate_reply(user_message="哈哈又歪了",context=ctx(),
         short_term_messages=[],long_term_memory=LongTermMemoryBundle([],[]))
     assert decision.content == "" and decision.sticker.data == PNG
     assert await lib.react(context=ctx(),intent="假哭",fallback="呜") == {"available":False}

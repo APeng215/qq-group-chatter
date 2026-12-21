@@ -101,6 +101,7 @@ class Harness:
             if agent.image_service and agent.image_service.enabled:
                 from .image_browser import ImageBrowser
                 browser = ImageBrowser(agent.image_service, context, history)
+                browser.prime()
                 image_snapshot = None
             snapshot = image_snapshot or ImageSnapshot()
             archive = [replace(r, content=snapshot.render_content(r.content, r.message_id, archive=True, sent_only=True))

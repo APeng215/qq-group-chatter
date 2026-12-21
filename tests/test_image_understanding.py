@@ -67,6 +67,12 @@ async def prepared(service, number=1):
     ])
 
 
+async def test_default_cache_retains_large_paper(tmp_path):
+    service = ImageUnderstandingService(path=tmp_path, downloader=download)
+    attachments = await prepared(service, 12)
+    assert len(attachments) == 12 and all(a.status == "ready" for a in attachments)
+
+
 def test_default_config_and_disable(monkeypatch):
     monkeypatch.setattr("qq_group_chatter.app._read_dotenv_key", lambda *args: None)
     for name in ("IMAGE_UNDERSTANDING_ENABLED", "IMAGE_UNDERSTANDING_MAX_IMAGES_PER_REQUEST"):
@@ -231,13 +237,13 @@ class Client:
         if self.reply.startswith('{"action":"web_search"'):
             data = json.loads(self.reply)
             message = SimpleNamespace(content="", tool_calls=[{"id": "search-1", "type": "function",
-                "function": {"name": "web_search", "arguments": json.dumps({"query": data["query"]})}}], reasoning_content="thinking")
+                "function": {"name": "mcp__qq__web_search", "arguments": json.dumps({"query": data["query"]})}}], reasoning_content="thinking")
         else:
             message = SimpleNamespace(content=self.reply)
         return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
 
-async def test_full_chat_search_ingestion_share_snapshot_and_trace_has_no_base64():
+async def test_full_chat_search_ingestion_share_snapshot_and_trace_has_no_base64(chat_harness):
     root = workdir()
     service = ImageUnderstandingService(path=root / "cache", downloader=download)
     store = LLMTraceStore(root / "trace.jsonl")
@@ -279,8 +285,8 @@ async def test_full_chat_search_ingestion_share_snapshot_and_trace_has_no_base64
     memory = Memory()
     archive = Archive()
     orchestrator = ChatOrchestrator(
-        short_term_memory=ShortTermMemoryService(), long_term_memory=memory,
-        chat_agent=ChatAgent(llm, tools=registry), web_search=Search(), image_service=service,
+        short_term_memory=chat_harness.history, long_term_memory=memory,
+        chat_agent=ChatAgent(llm, tools=registry, harness=chat_harness), web_search=Search(), image_service=service,
         conversation_archive=archive,
     )
     reply = await orchestrator.handle_message(context=context(), user_message="看看报错 [图片]",
@@ -310,7 +316,7 @@ async def test_full_chat_search_ingestion_share_snapshot_and_trace_has_no_base64
     traces = store.snapshot()["traces"]
     assert all(t["image_context"]["sent_count"] == 1 for t in traces)
     assert "data:image" not in store.path.read_text(encoding="utf-8")
-    assert all(t["messages"][1]["content"][2]["type"] == "image_ref" for t in traces)
+    assert all(next(m["content"] for m in reversed(t["messages"]) if m["role"] == "user")[2]["type"] == "image_ref" for t in traces)
     assert "历史图片仅供指代理解" in planner_client.calls[0]["messages"][0]["content"]
     for call in calls:
         prompt = call["messages"][1]["content"][0]["text"]
@@ -359,7 +365,7 @@ async def test_unaddressed_group_image_is_cached_without_llm_or_napcat_calls(mon
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-async def test_actual_llm_respects_two_image_limit_and_global_disable(enabled):
+async def test_actual_llm_respects_two_image_limit_and_global_disable(enabled, chat_harness):
     root = workdir()
     service = ImageUnderstandingService(path=root, downloader=download)
     attachments = await prepared(service, 8)
@@ -367,7 +373,7 @@ async def test_actual_llm_respects_two_image_limit_and_global_disable(enabled):
     snapshot = service.snapshot([message("current", attachments)], context())
     chat_client = Client('{"action":"reply","content":"ok"}')
     planner_client = Client('{"operations":[]}')
-    await ChatAgent(DeepSeekChatLLM(api_key="test", client=chat_client)).generate_reply(
+    await ChatAgent(DeepSeekChatLLM(api_key="test", client=chat_client), harness=chat_harness).generate_reply(
         user_message="看图", context=context(), short_term_messages=[],
         long_term_memory=LongTermMemoryBundle([], []), image_snapshot=snapshot,
     )
@@ -377,7 +383,8 @@ async def test_actual_llm_respects_two_image_limit_and_global_disable(enabled):
     for client in (chat_client, planner_client):
         blocks = client.calls[0]["messages"][1]["content"]
         assert sum(block["type"] == "image_url" for block in blocks) == (2 if enabled else 0)
-        assert ("[图片未读取：超限]" if enabled else "[图片未读取：功能关闭]") in blocks[0]["text"]
+        if client is planner_client:
+            assert ("[图片未读取：超限]" if enabled else "[图片未读取：功能关闭]") in blocks[0]["text"]
         if enabled:
             assert snapshot.render_content("", "current") == "[图1] [图2] " + " ".join(["[图片未读取：超限]"] * 6)
             assert [block["text"] for block in blocks[1:] if block["type"] == "text"] == ["图1", "图2"]

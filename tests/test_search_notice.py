@@ -16,12 +16,11 @@ from qq_group_chatter.services.deepseek_search import DeepSeekSearchClient
 from qq_group_chatter.services.short_term_memory import ShortTermMemoryService
 
 
-@pytest.mark.parametrize("engine", ["harness", "legacy"])
 @pytest.mark.parametrize("case", [
     "mixed", "field", "missing", "invalid_notice", "bad_query", "multi", "fetch",
     "private", "chat", "send_failed",
 ])
-async def test_search_from_qq_event(tmp_path, monkeypatch, engine, case):
+async def test_search_from_qq_event(tmp_path, monkeypatch, case):
     class Event(SimpleNamespace):
         def get_plaintext(self):
             return "神奈，今晚流星雨几点开始？"
@@ -57,7 +56,7 @@ async def test_search_from_qq_event(tmp_path, monkeypatch, engine, case):
         calls, content = [], final
         if case != "chat" and (step == 1 or (case == "multi" and step == 2)):
             tool = "web_fetch" if case == "fetch" else "web_search"
-            name = ("mcp__qq__" if engine == "harness" else "") + tool
+            name = "mcp__qq__" + tool
             schema = next(t["function"]["parameters"] for t in tools if t["function"]["name"] == name)
             if step == 1:
                 assert ("notice" in schema["properties"]) == (not private and case != "fetch")
@@ -80,7 +79,7 @@ async def test_search_from_qq_event(tmp_path, monkeypatch, engine, case):
     memory = SimpleNamespace(search=AsyncMock(return_value=LongTermMemoryBundle([], [])),
                              enqueue_ingestion=AsyncMock())
     model = SimpleNamespace(model="deepseek-flash", ainvoke_messages=invoke, trace_store=None)
-    agent = ChatAgent(model, harness=Harness(history, tmp_path) if engine == "harness" else None)
+    agent = ChatAgent(model, harness=Harness(history, tmp_path))
     for tool in DeepSeekSearchClient("test", transport=httpx.MockTransport(backend)).tools():
         agent.tools.register(tool)
     orchestrator = ChatOrchestrator(short_term_memory=history, long_term_memory=memory, chat_agent=agent)

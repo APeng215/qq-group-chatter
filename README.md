@@ -7,7 +7,7 @@ NoneBot2 + OneBot v11 的 QQ 群聊/私聊机器人，使用 DeepSeek 生成回�
 - 支持 QQ 群聊和私聊。
 - 群聊支持 `@机器人`、引用机器人消息或在文字任意位置提及“神奈”触发回复，私聊直接响应。
 - 使用短期记忆保留最近对话上下文。
-- 支持图片理解与短期上下文看图，默认开启，神奈可按需翻图和重看，默认每批 2 张。
+- 支持图片理解与短期上下文看图，默认开启，神奈可按需翻图和重看，默认首轮带最近 2 张，主动读取不限张数。
 - 使用 Mem0 保存长期记忆，包括用户偏好、约束、身份信息和会话规则。
 - 使用独立的原始对话语义归档召回更早的历史对话片段。
 - 聊天 Agent 可在需要实时资料时自动触发联网搜索。
@@ -87,7 +87,7 @@ SHORT_TERM_MEMORY_PATH=.mem0/short-term-memory.jsonl
 # 图片理解；修改后重启生效，false 会同时关闭聊天和 planner 的图片输入
 IMAGE_UNDERSTANDING_ENABLED=true
 IMAGE_UNDERSTANDING_MAX_IMAGES_PER_REQUEST=2
-IMAGE_UNDERSTANDING_MAX_IMAGES_PER_MESSAGE=8
+IMAGE_UNDERSTANDING_MAX_IMAGES_PER_MESSAGE=0
 IMAGE_UNDERSTANDING_MAX_BYTES_PER_IMAGE=8388608
 IMAGE_UNDERSTANDING_TIMEOUT_SECONDS=8
 IMAGE_UNDERSTANDING_DOWNLOAD_CONCURRENCY=3
@@ -199,9 +199,9 @@ OneBot 推送的图片消息会携带图片信息。机器人只使用事件中�
 
 图片缓存在 `.mem0/images/`，短期消息保存本地引用；重启后仍能在保留的短期上下文中继续追问。未触发回复条件的群图片也会按现有记录规则缓存，但不会触发模型回复。超出短期记忆且无进行中请求引用的缓存会定期清理。
 
-聊天时神奈先看到当前和直接引用消息的附件目录，需要看原图才调用 `view_images`。还可以用 `list_images` 按发送人、时间和消息 ID 找回同一会话短期记忆中的图片。群聊、私聊均支持。普通文字聊天不自动加载历史画面。
+聊天首轮默认附最近两张可用图片，当前消息和直接引用优先，同条消息保留原顺序。需要补看或重看时调用 `view_images`。还可以用 `list_images` 按发送人、时间和消息 ID 找回同一会话短期记忆中的图片。群聊、私聊均支持。无关的历史图片不应影响对话。
 
-多页材料按原消息中的位置分批读取。默认每批 2 张（`IMAGE_UNDERSTANDING_MAX_IMAGES_PER_REQUEST`），每条消息最多缓存 8 张（`IMAGE_UNDERSTANDING_MAX_IMAGES_PER_MESSAGE`）。例如发四页试卷后可让神奈“把这份试卷做完”，也可以追问“重新核对第三页”。每批画面只随下一次聊天推理发送，翻页时可用文字笔记衔接。相同资源在同批去重，可以再次调取。缺失或未缓存的图片无法从 QQ 补取。
+`IMAGE_UNDERSTANDING_MAX_IMAGES_PER_REQUEST` 控制初始附图和后台记忆快照。主动看图不设张数上限，由模型选择一次读完或分批。每条消息的缓存张数默认不限（`IMAGE_UNDERSTANDING_MAX_IMAGES_PER_MESSAGE=0`）。例如发四页试卷后可让神奈“把这份试卷做完”，也可以追问“重新核对第三页”。每批画面只随下一次聊天推理发送，翻页时可用文字笔记衔接。相同资源在同批去重，可以再次调取。缺失或未缓存的图片无法从 QQ 补取。
 
 长期记忆只保存文字事实，不保存图片或图片引用。本轮图片可以结合本轮文字提供事实；历史图片和 assistant 回复只用于理解指代，不能独立产生新事实。原始对话语义归档只保留文字和图片占位。
 
@@ -444,13 +444,13 @@ python -m pip install -e .
 
 ## 神奈的连续会话与回退
 
-生产装配默认使用 `CHAT_ENGINE=harness`。所有群聊和私聊都启用。每次需要回复时，官方 DeepSeek Harness SDK 在独立子进程中创建或恢复对应机器人和会话的记录，完成一轮后关闭。首次使用补入现存短期记录（默认最多 1000 条），之后补入新消息。群里未唤醒神奈的发言也会随下次提问补入。记录缺口超过短期保留量时，只能补入仍然保存的消息。更早的原话仍可通过语义归档召回。
+群聊和私聊统一使用 DeepSeek Harness。每次需要回复时，官方 DeepSeek Harness SDK 在独立子进程中创建或恢复对应机器人和会话的记录，完成一轮后关闭。首次使用补入现存短期记录（默认最多 1000 条），之后补入新消息。群里未唤醒神奈的发言也会随下次提问补入。记录缺口超过短期保留量时，只能补入仍然保存的消息。更早的原话仍可通过语义归档召回。
 
 Harness 管理工具循环、会话续接和原生自动压缩。模型调用继续经过项目的 DeepSeek 客户端，使用现有模型和思考设置，向 SDK 回传实际 token 用量。压缩阈值沿用 SDK 默认值，实际触发还取决于模型窗口和预留空间。固定人设、按轮检索的长期记忆和归档、按次刷新的定时状态及本轮图片在请求时组合。召回的整份资料和图片数据不会作为消息追加到会话。工具结果和模型回复可能包含引用的资料。
 
 本机回环接口使用每轮临时认证，MCP 仅桥接当前神奈注册的工具。定时任务仍由原调度器运行。工具调用中断不会自动切到旧引擎重做。SDK 保存的是生成记录，QQ 实际送达情况应核对 `reply_sent` 和 `task_delivery`。检查 `harness_turn` 的 resumed、appended、compressed、calls、executions 和 `model_response` 的 prompt_tokens，失败时查询 `harness_failed`。SDK 每轮启动和恢复有额外耗时。
 
-回退时设置 `CHAT_ENGINE=legacy` 并重启 NoneBot。重新启用时改回 `harness` 并重启。两种引擎共用原有短期记忆、Mem0、归档及定时任务，无需倒回数据库。旧版看不到 Harness 独有的工具历史和摘要。独立会话数据放在 `MEM0_DIR/harness/`（默认 `.mem0/harness/`），含私密内容，按运行数据管理，不提交或公开。压缩只缩短模型输入，不清理磁盘上的历史文件。
+如需回退，恢复上一版代码并重启 NoneBot，保留现有记忆库和定时任务。独立会话数据放在 `MEM0_DIR/harness/`（默认 `.mem0/harness/`），含私密内容，按运行数据管理，不提交或公开。压缩只缩短模型输入，不清理磁盘上的历史文件。
 
 ### 切换本机 Milky 网关
 

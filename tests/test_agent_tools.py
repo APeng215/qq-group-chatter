@@ -6,7 +6,10 @@ import httpx
 import pytest
 
 from qq_group_chatter.agent.deepseek_llm import DeepSeekChatLLM, ToolModelResponse
-from qq_group_chatter.agent.tool_loop import AgentLimits, run_tools
+from qq_group_chatter.agent.limits import AgentLimits
+from qq_group_chatter.services.scheduled_generation import generate_task_text
+from qq_group_chatter.agent.chat_agent import ChatAgent
+from qq_group_chatter.models import LongTermMemoryBundle
 from qq_group_chatter.agent.tools import AgentTool, ToolRegistry
 from qq_group_chatter.services.deepseek_search import DeepSeekSearchClient
 
@@ -15,6 +18,8 @@ def call(name, arguments, identifier="c1"):
     return {"id": identifier, "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
 
 class Model:
+    model = "deepseek-flash"
+    trace_store = None
     def __init__(self, steps):
         self.steps = iter(steps)
         self.messages = []
@@ -24,7 +29,7 @@ class Model:
         return ToolModelResponse(content, calls, "private thought", "tool_calls" if calls else "stop", None)
 
 async def run(model, registry, **kwargs):
-    return await run_tools(model, registry, kwargs.pop("limits", AgentLimits()), prompt="hello",
+    return await generate_task_text(model, registry, kwargs.pop("limits", AgentLimits()), prompt="hello",
         system_prompt="system", context=SimpleNamespace(round_id="round", conversation_type="group"), **kwargs)
 
 async def test_tools_continue_cache_and_keep_reasoning_private():
@@ -37,10 +42,8 @@ async def test_tools_continue_cache_and_keep_reasoning_private():
     model = Model([( "我去翻翻第一条～", [call("web_search", {"query": "one"})]),
                    ("", [call("web_search", {"query": "one"}, "c2")]),
                    ("", [call("web_search", {"query": "two"}, "c3")]), ("final", [])])
-    notices = []
-    assert await run(model, registry, on_search_start=notices.append) == "final"
+    assert await run(model, registry) == "final"
     assert executed == ["one", "two"]
-    assert len(notices) == 1
     assert model.messages[1][2]["reasoning_content"] == "private thought"
     assert model.messages[1][3]["tool_call_id"] == "c1"
 
@@ -264,7 +267,7 @@ def test_real_onebot_nickname_preprocessing_respects_disabled_switch(monkeypatch
 
 @pytest.mark.parametrize("text,bare", [("凑企鹅", True), ("凑企鹅！！", True), ("凑企鹅，帮我查天气", False),
                                        ("凑企鹅，以后也叫你小奈", False)])
-async def test_existing_wake_word_is_not_a_new_agreement(tmp_path, monkeypatch, text, bare):
+async def test_existing_wake_word_is_not_a_new_agreement(chat_harness, tmp_path, monkeypatch, text, bare):
     from qq_group_chatter.plugins import chat
     from qq_group_chatter.services.group_keywords import GroupKeywords
     from qq_group_chatter.models import build_group_conversation_context
@@ -286,15 +289,19 @@ async def test_existing_wake_word_is_not_a_new_agreement(tmp_path, monkeypatch, 
     class WakeModel(Model):
         async def ainvoke_messages(self, messages, **kwargs):
             names = [t["function"]["name"] for t in kwargs["tools"]]
-            assert ("group_keywords" in names) == (not bare)
-            assert "web_search" in names
+            assert ("mcp__qq__group_keywords" in names) == (not bare)
+            assert "mcp__qq__web_search" in names
             return await super().ainvoke_messages(messages, **kwargs)
-    model = WakeModel([("", [call("group_keywords", {"action": "add", "keywords": ["小奈"]})]), ("在呢", [])])
-    await run_tools(model, registry, AgentLimits(), context=ctx, prompt=text, system_prompt="system")
+    steps = [] if bare else [("", [call("mcp__qq__group_keywords", {"action": "add", "keywords": ["小奈"]})])]
+    model = WakeModel([*steps, ("在呢", [])])
+    result = await ChatAgent(model, tools=registry, harness=chat_harness).generate_reply(
+        context=ctx, user_message=text, short_term_messages=[], long_term_memory=LongTermMemoryBundle([], []))
+    assert result.content == "在呢"
     assert ("小奈" in store.words(9, 1)) == (not bare)
 
 
-async def test_only_search_not_fetch_notifies_during_mixed_round():
+async def test_only_search_not_fetch_notifies_during_mixed_round(chat_harness):
+    from qq_group_chatter.models import build_group_conversation_context
     registry = ToolRegistry()
     async def execute():
         return {"ok": True}
@@ -302,8 +309,13 @@ async def test_only_search_not_fetch_notifies_during_mixed_round():
     for name in names:
         registry.register(AgentTool(name, name, {"type": "object"}, execute))
     notices = []
-    model = Model([("我去找找原文～" if name == "web_search" else "正在操作", [call(name, {}, str(i))]) for i, name in enumerate(names)] + [("好啦", [])])
-    assert await run(model, registry, on_search_start=lambda text: notices.append((len(model.messages), text))) == "好啦"
+    model = Model([("我去找找原文～" if name == "web_search" else "",
+                    [call("mcp__qq__" + name, {}, f"call_{i}")]) for i, name in enumerate(names)] + [("好啦", [])])
+    ctx = build_group_conversation_context(group_id=1, user_id=2, message_id=3, timestamp=1, nickname="test")
+    reply = await ChatAgent(model, tools=registry, harness=chat_harness).generate_reply(
+        context=ctx, user_message="查新闻", short_term_messages=[], long_term_memory=LongTermMemoryBundle([], []),
+        on_search_start=lambda text: notices.append((len(model.messages), text)))
+    assert reply.content == "好啦"
     assert notices == [(5, "我去找找原文～")]
 
 

@@ -12,7 +12,7 @@ from qq_group_chatter.agent.deepseek_llm import (
 )
 from qq_group_chatter.llm_tracing import LLMTraceStore
 from qq_group_chatter.agent.chat_agent import ChatAgent
-from qq_group_chatter.agent.tool_loop import AgentLimits
+from qq_group_chatter.agent.limits import AgentLimits
 from qq_group_chatter.models import LongTermMemoryBundle, build_group_conversation_context
 
 
@@ -23,7 +23,7 @@ def trace_dir(name):
 
 
 @pytest.mark.parametrize("content", [None, "", '{"action":'])
-async def test_fallback_preserves_full_api_response_after_trace_reload(content):
+async def test_fallback_preserves_full_api_response_after_trace_reload(content, chat_harness):
     payload = {
         "id": "test-response",
         "choices": [{
@@ -33,7 +33,7 @@ async def test_fallback_preserves_full_api_response_after_trace_reload(content):
     }
 
     class Response:
-        choices = [SimpleNamespace(message=SimpleNamespace(**payload["choices"][0]["message"]))]
+        choices = [SimpleNamespace(finish_reason="length", message=SimpleNamespace(**payload["choices"][0]["message"]))]
 
         def model_dump(self, *, mode):
             assert mode == "json"
@@ -45,7 +45,7 @@ async def test_fallback_preserves_full_api_response_after_trace_reload(content):
 
     store = LLMTraceStore(path=trace_dir("fallback") / "traces.jsonl")
     agent = ChatAgent(llm=DeepSeekChatLLM(api_key="secret", client=Client(), trace_store=store),
-                      limits=AgentLimits(model_calls=3))
+                      harness=chat_harness, limits=AgentLimits(model_calls=3))
     reply = await agent.generate_reply(
         user_message="hello",
         context=build_group_conversation_context(
@@ -56,8 +56,8 @@ async def test_fallback_preserves_full_api_response_after_trace_reload(content):
     )
 
     trace = LLMTraceStore(path=store.path).snapshot()["traces"][0]
-    assert reply.content == "刚刚没跟上，能再说一遍吗？"
-    assert trace["fallback_reason"] == "model_call_limit"
+    assert "没能确认" in reply.content
+    assert trace["fallback_reason"] == "incomplete_response"
     assert trace["response_text"] == (content or "")
     assert trace["raw_response"] == payload
     assert trace["reasoning_content"] == "unfinished reasoning"
@@ -88,7 +88,7 @@ class FakeAsyncClient:
         return Response()
 
 
-async def test_concurrent_responses_record_decision_on_their_own_trace():
+async def test_concurrent_responses_record_decision_on_their_own_trace(chat_harness):
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -102,15 +102,15 @@ async def test_concurrent_responses_record_decision_on_their_own_trace():
                 content=("first" if "first-user" in prompt else "second")))])
 
     store = LLMTraceStore(path=trace_dir("concurrent") / "traces.jsonl")
-    agent = ChatAgent(DeepSeekChatLLM(api_key="test", client=Client(), trace_store=store))
+    agent = ChatAgent(DeepSeekChatLLM(api_key="test", client=Client(), trace_store=store), harness=chat_harness)
 
     async def reply(text):
         return await agent.generate_reply(user_message=text,
-            context=build_group_conversation_context(group_id=1, user_id=2, message_id=text, nickname="test", timestamp=1),
+            context=build_group_conversation_context(group_id=1 if text == "first-user" else 2, user_id=2, message_id=text, nickname="test", timestamp=1),
             short_term_messages=[], long_term_memory=LongTermMemoryBundle([], []))
 
     first = asyncio.create_task(reply("first-user"))
-    await started.wait()
+    await asyncio.wait_for(started.wait(), 10)
     await reply("second-user")
     release.set()
     await first

@@ -1,4 +1,4 @@
-"""Request-local image selection for one chat turn, shared by both engines."""
+"""Request-local image selection for one chat turn, with a bounded initial preview."""
 from __future__ import annotations
 
 from qq_group_chatter.agent.tools import AgentTool, ToolRegistry
@@ -15,7 +15,23 @@ class ImageBrowser:
         self.messages = {m.message_id: m for m in messages
                          if m.conversation_id == context.conversation_id and m.message_id
                          and m.role == "user" and m.attachments}
+        self.notes: list[str] = []
         self.pending: ImageSnapshot | None = None
+
+    def prime(self) -> None:
+        """Attach the most recent available images once, preserving page order."""
+        preview = ImageSnapshot(enabled=self.service.enabled, max_images=self.service.max_images)
+        priority = (self.context.message_id, self.context.reply_to_message_id)
+        for mid in dict.fromkeys((*priority, *reversed(self.messages))):
+            message = self.messages.get(mid)
+            if not message:
+                continue
+            for attachment in message.attachments:
+                self.service.append_image(preview, message, attachment, self.context)
+                if preview.images:
+                    self.pending = preview
+                if len(preview.images) >= preview.max_images:
+                    return
 
     def bind(self, base: ToolRegistry) -> ToolRegistry:
         # Only the tool map is local. The application's existing MCP clients stay open.
@@ -27,8 +43,8 @@ class ImageBrowser:
              "additionalProperties": False}, self.list_images))
         registry.register(AgentTool(
             "view_images",
-            f"按消息和原位置查看或重看图片，下一次推理可见。本批最多 {self.service.max_images} 张。"
-            "多页任务逐批看全，切换前用 notes 保存已读页的题号、答案或要点。不要向用户播报。",
+            "按消息和原位置查看或重看图片，下一次推理可见。一次可选任意多张。"
+            "多页任务要看全，切换前用 notes 保存已读页的题号、答案或要点。不要向用户播报。",
             {"type": "object", "properties": {
                 "items": {"type": "array", "minItems": 1, "items": {
                     "type": "object", "properties": {
@@ -47,11 +63,17 @@ class ImageBrowser:
                 "positions": [a.position for a in message.attachments]}
 
     def state(self, context: ConversationContext) -> dict:
-        state = {}
+        state = {"本轮阅读笔记": self.notes.copy()} if self.notes else {}
         for label, mid in (("current", context.message_id), ("quoted", context.reply_to_message_id)):
             if mid in self.messages:
                 state[label] = self.describe(self.messages[mid])
         if self.pending and self.pending.outbound_images:
+            sources = dict.fromkeys(a["message_id"] for a in self.pending.attachments
+                                    if self.pending.sent_index(a) is not None)
+            history = [self.describe(self.messages[mid]) for mid in sources
+                       if mid not in (context.message_id, context.reply_to_message_id)]
+            if history:
+                state["历史附图来源"] = history
             state["本次实际附图"] = [
                 {"图": index, "message_id": a["message_id"], "position": a["position"]}
                 for a in self.pending.attachments if (index := self.pending.sent_index(a)) is not None]
@@ -64,9 +86,11 @@ class ImageBrowser:
                 "next_offset": offset + len(page) if offset + len(page) < len(messages) else None}
 
     async def view_images(self, items: list[dict], notes: str | None = None) -> dict:
-        # Notes stay in the assistant tool call, never in shared memory or the cache.
+        if notes and notes not in self.notes:
+            self.notes.append(notes)
         if self.pending is None:
-            self.pending = ImageSnapshot(enabled=self.service.enabled, max_images=self.service.max_images)
+            self.pending = ImageSnapshot(enabled=self.service.enabled, max_images=0)
+        self.pending.max_images += len(items)
         results = []
         aliases = {"current": self.context.message_id, "quoted": self.context.reply_to_message_id}
         for item in items:
@@ -81,7 +105,7 @@ class ImageBrowser:
             self.service.append_image(self.pending, message, attachment, self.context)
             entry = self.pending.attachments[-1]
             results.append({"message_id": mid, "position": position, "status": entry["status"]})
-        return {"items": results, "remaining_slots": self.service.max_images - len(self.pending.images)}
+        return {"items": results}
 
     def take(self) -> ImageSnapshot | None:
         snapshot, self.pending = self.pending, None

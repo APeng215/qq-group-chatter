@@ -37,7 +37,7 @@
 
 ## 图片理解
 
-- 默认 `IMAGE_UNDERSTANDING_ENABLED=true`，单次模型请求默认 `IMAGE_UNDERSTANDING_MAX_IMAGES_PER_REQUEST=2` 张。Harness 和 legacy 主聊天由 `agent/image_browser.py` 提供会话内的 list_images、view_images。按需选图，下一次推理用完即释放；不把图片字节写入工具结果或会话。后台 planner 保留独立快照。
+- 默认 `IMAGE_UNDERSTANDING_ENABLED=true`，聊天首轮默认附最近的图片，当前和直接引用优先，默认 `IMAGE_UNDERSTANDING_MAX_IMAGES_PER_REQUEST=2` 张。Harness 主聊天由 `agent/image_browser.py` 提供会话内的 list_images、view_images。主动看图不设张数上限，下一次推理用完即释放；不把图片字节写入工具结果或会话。后台 planner 保留独立快照。
 - 关闭后不下载新图，也不向任何模型发送图片，文字聊天照常运行；修改配置后重启生效。
 - 只使用 OneBot 推送的图片事件和 URL，不通过 `get_image`、`get_msg` 回查图片或历史。
 - 图片缓存在 `.mem0/images/`，短期记忆保存附件引用；原始归档不保存图片引用。不要提交缓存或在 trace 中写入图片 Base64。
@@ -45,7 +45,7 @@
 
 ## 记忆边界
 
-- 短期记忆：`qq_group_chatter/services/short_term_memory.py`，按 `conversation_id` 保存最近消息；默认每会话在内存和 `.mem0/short-term-memory.jsonl` 持久化文件里保留 1000 条，旧版 prompt 和检索默认读取最近 100 条（Harness 首次补入全部现存短期消息，此后按游标补入），可通过 `SHORT_TERM_MEMORY_PROMPT_MESSAGES` 调整。
+- 短期记忆：`qq_group_chatter/services/short_term_memory.py`，按 `conversation_id` 保存最近消息；默认每会话在内存和 `.mem0/short-term-memory.jsonl` 持久化文件里保留 1000 条，检索默认读取最近 100 条（Harness 首次补入全部现存短期消息，此后按游标补入），可通过 `SHORT_TERM_MEMORY_PROMPT_MESSAGES` 调整。
 - 短期主键：
   - 群聊：`qq_group:{group_id}`
   - 私聊：`qq_private:{user_id}`
@@ -93,7 +93,7 @@
 
 ## 工具与联网搜索
 
-- 工具注册在 `qq_group_chatter/agent/tools.py`。生产主聊天默认由 `agent/harness.py` 续接 DeepSeek Harness 会话，`agent/harness_bridge.py` 接入现有 LLM 和工具。设置 `CHAT_ENGINE=legacy` 可切回 `agent/tool_loop.py`；不引入 LangGraph/checkpointer，不把 Mem0 注册为工具。
+- 工具注册在 `qq_group_chatter/agent/tools.py`。生产主聊天统一由 `agent/harness.py` 续接 DeepSeek Harness 会话，`agent/harness_bridge.py` 接入现有 LLM 和工具。定时生成使用 `services/scheduled_generation.py` 的独立只读流程；不引入 LangGraph/checkpointer，不把 Mem0 注册为工具。
 - `tools.json` 为本地配置，使用 `AGENT_TOOLS_CONFIG` 指定路径；提交示例为 `tools.example.json`，凭据只允许 `${ENV_VAR}` 引用。
 - Python 工厂 `module:factory` 返回 AgentTool 或其列表；MCP 支持 stdio / streamable_http，随应用生命周期管理。安装和启用由管理员负责。
 - DeepSeek Search/Fetch 分别调用 `/v1/tools/search` 和 `/v1/tools/fetch`，复用 `DEEPSEEK_API_KEY`；生产链路不依赖 Tavily、不自动回退。

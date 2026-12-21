@@ -42,7 +42,7 @@ export function Images({trace}: {trace: Trace}) {
   const context = trace.image_context;
   if (!context) return null;
   const sent = context.attachments.filter(a => a.status === 'sent');
-  return <section className="image-section"><Typography.Text type="secondary">实际发送 {context.sent_count} / {context.max_images} 张 · {context.enabled ? '开启' : '关闭'}</Typography.Text>
+  return <section className="image-section"><Typography.Text type="secondary">实际发送 {context.sent_count} 张 · {context.enabled ? '开启' : '关闭'}</Typography.Text>
     <Image.PreviewGroup><div className="thumbnails">{sent.map((a, i) => <figure key={`${a.resource_id}-${i}`}>
       <Preview resourceId={a.resource_id} title={`图${a.input_index}`}/><figcaption>图{a.input_index}</figcaption></figure>)}</div></Image.PreviewGroup>
     <Collapse size="small" items={[{key: 'attachments', label: '附件来源与下载详情', children: context.attachments.map((a: Attachment, i) =>

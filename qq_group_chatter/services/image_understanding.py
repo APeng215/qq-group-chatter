@@ -73,13 +73,13 @@ def public_connection(address, timeout=8, source_address=None):
 
 class ImageUnderstandingService:
     def __init__(self, *, path: str | Path = ".mem0/images", enabled: bool = True,
-                 max_images: int = 2, max_per_message: int = 8,
+                 max_images: int = 2, max_per_message: int = 0,
                  max_bytes: int = 8 * 1024 * 1024, timeout: float = 8, concurrency: int = 3,
                  downloader=None):
         self.path = Path(path)
         self.enabled = enabled
         self.max_images = max(1, max_images)
-        self.max_per_message = max(1, max_per_message)
+        self.max_per_message = max(0, max_per_message)
         self.max_bytes = max(1, max_bytes)
         self.timeout = max(0.1, timeout)
         self._semaphore = asyncio.Semaphore(max(1, concurrency))
@@ -167,7 +167,7 @@ class ImageUnderstandingService:
         async def read(attachment: ImageAttachment, index: int):
             if not self.enabled:
                 return replace(attachment, status="disabled", source_url=None)
-            if index >= self.max_per_message:
+            if self.max_per_message and index >= self.max_per_message:
                 return replace(attachment, status="message_limit", source_url=None)
             if not attachment.source_url:
                 return replace(attachment, status="missing_url")
@@ -255,7 +255,7 @@ class ImageUnderstandingService:
         elif not select:
             entry["status"] = "not_selected"
         elif attachment.status == "ready" and resource_id:
-            if len(snapshot.images) >= self.max_images:
+            if len(snapshot.images) >= snapshot.max_images:
                 entry["status"] = "request_limit"
             else:
                 resource = self.read_resource(resource_id)

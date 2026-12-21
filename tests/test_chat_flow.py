@@ -784,7 +784,7 @@ async def test_orchestrator_returns_no_search_source_message_without_grounded_re
 
 
 @pytest.mark.parametrize("targets,text", [(["1"], "[at:1]"), (["1", "2"], "问问[at:1]和[at:2]，来吗？[CQ:at,qq=all]")])
-async def test_inline_mention_reply_round_trip(targets, text):
+async def test_inline_mention_reply_round_trip(targets, text, chat_harness):
     from unittest.mock import AsyncMock
     from qq_group_chatter.agent.deepseek_llm import ToolModelResponse
     from qq_group_chatter.plugins.chat import _send_reply_and_record
@@ -794,12 +794,12 @@ async def test_inline_mention_reply_round_trip(targets, text):
     bot = AsyncMock()
     bot.call_api.return_value = [{"user_id": 1}, {"user_id": 2}]
     bot.send.return_value = {"message_id": 11}
-    llm = AsyncMock(trace_store=None)
+    llm = AsyncMock(trace_store=None, model="deepseek-flash")
     llm.ainvoke_messages.return_value = ToolModelResponse(text, [], "", "stop", None)
     history = ShortTermMemoryService()
     memory = FakeLongTermMemory()
     orchestrator = ChatOrchestrator(short_term_memory=history, long_term_memory=memory,
-        chat_agent=ChatAgent(llm))
+        chat_agent=ChatAgent(llm, harness=chat_harness))
     reply = await orchestrator.handle_message(context=context, user_message="神奈，at我")
     llm.ainvoke_messages.assert_awaited_once()
     await _send_reply_and_record(bot, object(), reply, orchestrator)

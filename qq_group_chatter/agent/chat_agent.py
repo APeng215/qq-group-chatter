@@ -126,12 +126,11 @@ def _looks_like_template_leak(value: str) -> bool:
 
 class ChatAgent:
     def __init__(self, llm: Any | None = None, *, json_output_enabled: bool = False, tools=None, limits=None, harness=None,
-                 image_service=None, image_history=None):
+                 image_service=None):
         self.harness = harness
         self.image_service = image_service
-        self.image_history = image_history
         from qq_group_chatter.agent.tools import ToolRegistry
-        from qq_group_chatter.agent.tool_loop import AgentLimits
+        from qq_group_chatter.agent.limits import AgentLimits
         self.tools = tools if tools is not None else ToolRegistry()
         self.limits = limits or AgentLimits.from_env()
         self._llm = llm
@@ -152,13 +151,9 @@ class ChatAgent:
         if self.harness is not None:
             return await self.harness.reply(self, context, user_message, long_term_memory,
                 conversation_archive, memory_warning, image_snapshot, on_search_start)
-        browser = None
-        if self.image_service and self.image_service.enabled and hasattr(self._llm, "ainvoke_messages"):
-            from .image_browser import ImageBrowser
-            history = (await self.image_history.get_recent(context.conversation_id, limit=None)
-                       if self.image_history is not None else short_term_messages)
-            browser = ImageBrowser(self.image_service, context, history)
-            image_snapshot = None
+        if hasattr(self._llm, "ainvoke_messages"):
+            raise RuntimeError("Chat models with tool calling require a Harness session")
+        # Compatibility for explicitly injected plain-text clients without tool calling.
         prompt = self._build_prompt(
             user_message=user_message,
             context=context,
@@ -170,15 +165,6 @@ class ChatAgent:
         )
         if self._llm is None:
             return ChatReplyDecision(content="\u6211\u73b0\u5728\u8fd8\u6ca1\u6709\u914d\u7f6e\u804a\u5929\u6a21\u578b\u3002")
-        if hasattr(self._llm, "ainvoke_messages"):
-            from qq_group_chatter.agent.tool_loop import run_tools
-            result = await run_tools(self._llm, self.tools, self.limits,
-                prompt=prompt, system_prompt=CHAT_AGENT_SYSTEM_PROMPT,
-                context=context,
-                image_snapshot=image_snapshot, on_search_start=on_search_start, browser=browser)
-            if isinstance(result, StickerReply):
-                return ChatReplyDecision(result.caption, result)
-            return ChatReplyDecision(result)
         for attempt in range(3):
             with observe_duration(
                 metric=LLM_LATENCY_SECONDS,

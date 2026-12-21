@@ -57,7 +57,7 @@ export default function Console() {
       <Card size="small"><span>匹配调用 / 轮次</span><strong>{matched.length} / {rounds.length}</strong></Card>
       <Card size="small"><span>Token 合计</span><strong>{aggregate(matched, 'tokens')}</strong></Card>
       <Card size="small"><span>调用耗时合计</span><strong>{aggregate(matched, 'duration')}</strong></Card>
-      <Card size="small"><span>图片理解</span><strong>{snapshot.image_understanding?.enabled ? '开启' : '关闭'} · 最多 {snapshot.image_understanding?.max_images_per_request ?? 4} 张</strong></Card>
+      <Card size="small"><span>图片理解</span><strong>{snapshot.image_understanding?.enabled ? '开启' : '关闭'} · 默认附图 {snapshot.image_understanding?.max_images_per_request ?? 2} 张</strong></Card>
     </div>
     <Typography.Paragraph type="secondary">当前显示 {matched.length} / {snapshot.traces.length} 条调用；统计及导出仅包含匹配调用。</Typography.Paragraph>
     <Spin spinning={loading}><div className={`console-grid ${mobileDetail ? 'show-detail' : ''}`}>

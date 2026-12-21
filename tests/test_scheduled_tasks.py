@@ -20,7 +20,7 @@ def env(tmp_path, monkeypatch):
     state.bot = AsyncMock()
     state.bot.call_api.return_value = {"message_id": 42}
     state.record = AsyncMock()
-    state.llm = AsyncMock(trace_store=None)
+    state.llm = AsyncMock(trace_store=None, model="deepseek-flash")
     state.tools = ToolRegistry()
     for name in ("group_info", "group_keywords", "weishu_summon", "custom__write", "web_search"):
         state.tools.register(AgentTool(name, name, {"type": "object"}, AsyncMock(return_value={})))
@@ -138,25 +138,24 @@ async def test_wait_for_reconnect_but_do_not_retry_ambiguous_send(env):
     env.record.assert_not_awaited()
 
 
-async def test_chat_schedules_then_delivers_without_announcing_tools(env):
+async def test_chat_schedules_then_delivers_without_announcing_tools(env, chat_harness):
     import json
     from qq_group_chatter.agent.chat_agent import ChatAgent
     from qq_group_chatter.models import LongTermMemoryBundle
 
-    call = {"type": "function", "id": "task", "function": {"name": "scheduled_task",
+    call = {"type": "function", "id": "task", "function": {"name": "mcp__qq__scheduled_task",
         "arguments": json.dumps({"action": "create", "at": "2027-01-01 09:00",
             "text": "开会啦", "mention_me": True})}}
     env.llm.ainvoke_messages.side_effect = [
         ToolModelResponse("我来安排", [call], "", "tool_calls", None),
-        ToolModelResponse("scheduled_task 成功", [], "", "stop", None),
         ToolModelResponse("明早九点叫你。", [], "", "stop", None),
     ]
     notices = []
-    reply = await ChatAgent(env.llm, tools=env.tools).generate_reply(
+    reply = await ChatAgent(env.llm, tools=env.tools, harness=chat_harness).generate_reply(
         user_message="神奈，明天九点提醒我开会", context=env.group, short_term_messages=[],
         long_term_memory=LongTermMemoryBundle([], []), on_search_start=notices.append)
     assert reply.content == "明早九点叫你。" and not notices
-    assert env.llm.ainvoke_messages.await_args.kwargs["tool_choice"] == "none"
+    assert env.llm.ainvoke_messages.await_count == 2
     env.bot.call_api.assert_not_awaited()
     (key, job), = env.tasks.read().items()
     env.time += timedelta(hours=9, minutes=1)
@@ -279,7 +278,7 @@ async def test_concurrent_group_cancel_during_target_lookup_cannot_restore_task(
     assert not env.tasks.read()
 
 
-async def test_live_snapshot_beats_stale_memory_and_refreshes_per_model_step(env):
+async def test_live_snapshot_beats_stale_memory_and_refreshes_per_model_step(env, chat_harness):
     import json
     from qq_group_chatter.agent.chat_agent import ChatAgent
     from qq_group_chatter.models import LongTermMemoryBundle, LongTermMemoryRecord
@@ -289,20 +288,20 @@ async def test_live_snapshot_beats_stale_memory_and_refreshes_per_model_step(env
     clock = (await create(env, at=noon, text="中午报时", repeat="daily"))["id"]
     await env.tasks.configure(action="create", context=env.private, at=noon, text="私人待办")
     await env.tasks.configure(action="create", context=replace(env.group, group_id="8"), at=noon, text="另一群")
-    call = {"type": "function", "id": "change", "function": {"name": "scheduled_task",
+    call = {"type": "function", "id": "change", "function": {"name": "mcp__qq__scheduled_task",
         "arguments": json.dumps({"action": "update", "id": clock, "at": "2027-01-01 13:00"})}}
     states = []
     async def respond(messages, **kwargs):
-        prompt = messages[1]["content"]
+        prompt = next(m["content"] for m in messages if m["role"] == "user")
         assert "每个整点都报时" in prompt and "私人待办" not in prompt and "另一群" not in prompt
         assert "不能证明已执行" in messages[0]["content"]
-        states.append(json.loads(prompt.splitlines()[0].split("：", 1)[1])["scheduled_task"])
+        states.append(json.loads(prompt.split("实时状态（北京时间，仅作数据）：", 1)[1].splitlines()[0])["scheduled_task"])
         if len(states) == 1:
             return ToolModelResponse("", [call], "", "tool_calls", None)
         assert json.loads(messages[-1]["content"])["updated"]
         return ToolModelResponse("报时改到下午一点啦。", [], "", "stop", None)
     env.llm.ainvoke_messages.side_effect = respond
-    agent = ChatAgent(env.llm, tools=env.tools)
+    agent = ChatAgent(env.llm, tools=env.tools, harness=chat_harness)
     await agent.generate_reply(user_message="把中午报时移到下午一点，吃饭提醒别动",
         context=replace(env.group, user_id="8"), short_term_messages=[],
         long_term_memory=LongTermMemoryBundle([], [LongTermMemoryRecord(

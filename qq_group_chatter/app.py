@@ -276,17 +276,20 @@ def create_default_orchestrator(
         if chat_llm is not None
         else create_deepseek_chat_llm(trace_store=llm_trace_store)
     )
+    from qq_group_chatter.agent.harness import Harness
+    history = ShortTermMemoryService(
+        max_messages_per_conversation=_read_int("SHORT_TERM_MEMORY_MAX_MESSAGES", 1000)
+    )
+    harness = Harness(history, Path(setting("MEM0_DIR", ".mem0")) / "harness") if hasattr(resolved_chat_llm, "ainvoke_messages") else None
     return ChatOrchestrator(
         short_term_limit=_read_int("SHORT_TERM_MEMORY_PROMPT_MESSAGES", 100),
-        short_term_memory=ShortTermMemoryService(
-            max_messages_per_conversation=_read_int("SHORT_TERM_MEMORY_MAX_MESSAGES", 1000)
-        ),
+        short_term_memory=history,
         long_term_memory=create_default_long_term_memory_service(
             mem0_client=mem0_client,
             planner_llm=planner_llm,
             llm_trace_store=llm_trace_store,
         ),
-        chat_agent=ChatAgent(llm=resolved_chat_llm, json_output_enabled=_read_bool("CHAT_JSON_OUTPUT_ENABLED", False)),
+        chat_agent=ChatAgent(llm=resolved_chat_llm, harness=harness, json_output_enabled=_read_bool("CHAT_JSON_OUTPUT_ENABLED", False)),
     )
 
 
@@ -334,13 +337,8 @@ def create_default_application(
             auto=_read_bool("STICKERS_AUTO_LEARN", True), limit=_read_int("STICKERS_PER_GROUP", 500))
         for tool in stickers.tools():
             tools.register(tool)
-    engine = setting("CHAT_ENGINE", "harness")
-    if engine not in ("legacy", "harness"):
-        raise ValueError("CHAT_ENGINE must be legacy or harness")
-    harness = None
-    if engine == "harness" and chat_llm is None and resolved_chat_llm is not None:
-        from qq_group_chatter.agent.harness import Harness
-        harness = Harness(history, Path(setting("MEM0_DIR", ".mem0")) / "harness")
+    from qq_group_chatter.agent.harness import Harness
+    harness = Harness(history, Path(setting("MEM0_DIR", ".mem0")) / "harness")
     repeat = None
     threshold = _read_int("GROUP_REPEAT_THRESHOLD", 3)
     if _read_bool("GROUP_REPEAT_ENABLED", True) and threshold > 0:
@@ -353,7 +351,7 @@ def create_default_application(
         long_term_memory=long_term_memory,
         conversation_archive=conversation_archive,
         chat_agent=ChatAgent(llm=resolved_chat_llm, tools=tools, harness=harness,
-                             image_service=image_service, image_history=history),
+                             image_service=image_service),
         web_search=web_search,
         image_service=image_service,
     )
@@ -383,7 +381,7 @@ def create_default_image_service() -> ImageUnderstandingService:
         path=Path(os.getenv("MEM0_DIR") or _read_dotenv_key("MEM0_DIR") or ".mem0") / "images",
         enabled=_read_bool("IMAGE_UNDERSTANDING_ENABLED", True),
         max_images=_read_int("IMAGE_UNDERSTANDING_MAX_IMAGES_PER_REQUEST", 2),
-        max_per_message=_read_int("IMAGE_UNDERSTANDING_MAX_IMAGES_PER_MESSAGE", 8),
+        max_per_message=_read_int("IMAGE_UNDERSTANDING_MAX_IMAGES_PER_MESSAGE", 0),
         max_bytes=_read_int("IMAGE_UNDERSTANDING_MAX_BYTES_PER_IMAGE", 8 * 1024 * 1024),
         timeout=_read_float("IMAGE_UNDERSTANDING_TIMEOUT_SECONDS", 8),
         concurrency=_read_int("IMAGE_UNDERSTANDING_DOWNLOAD_CONCURRENCY", 3),

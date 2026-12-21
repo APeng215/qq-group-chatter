@@ -39,17 +39,16 @@ def pages(*indices, mid="current"):
     return [{"message_id": mid, "position": i} for i in indices]
 
 
-@pytest.mark.parametrize("engine", ["harness", "legacy"])
-async def test_four_pages_with_notes_and_reread(engine, tmp_path):
+async def test_four_pages_with_notes_and_reread(tmp_path):
     service = ImageUnderstandingService(path=tmp_path / "cache", max_images=2)
     msg = paper(service)
     history = ShortTermMemoryService()
     await history.add_message(msg)
     requests = []
     plan = [
-        ("view_images", {"items": pages(1, 2)}),
         ("view_images", {"items": pages(3, 4), "notes": "前两页完成1至13题"}),
-        ("view_images", {"items": pages(1, 2)}),
+        ("view_images", {"items": pages(1, 2, 3, 4)}),
+        ("view_images", {"items": pages(3, 4), "notes": "前两页完成1至13题"}),
         ("list_images", {}),
     ]
 
@@ -58,8 +57,7 @@ async def test_four_pages_with_notes_and_reread(engine, tmp_path):
         requests.append(kwargs["messages"])
         if step < len(plan):
             name, args = plan[step]
-            if engine == "harness":
-                name = "mcp__qq__" + name
+            name = "mcp__qq__" + name
             assert name in {t["function"]["name"] for t in kwargs["tools"]}
             message = {"content": "", "tool_calls": [{"id": f"call_{step}", "type": "function",
                        "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}]}
@@ -71,14 +69,14 @@ async def test_four_pages_with_notes_and_reread(engine, tmp_path):
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     store = LLMTraceStore(tmp_path / "trace.jsonl")
     llm = DeepSeekChatLLM(api_key="test", client=client, trace_store=store)
-    agent = ChatAgent(llm, harness=Harness(history, tmp_path / "session") if engine == "harness" else None,
-                      image_service=service, image_history=history)
+    agent = ChatAgent(llm, harness=Harness(history, tmp_path / "session"),
+                      image_service=service)
     original = service.snapshot([msg], context())
     result = await agent.generate_reply(context=context(), user_message=msg.content, short_term_messages=[msg],
                         long_term_memory=LongTermMemoryBundle([], []), image_snapshot=original)
     assert result.content == "四页都核对好了。"
     assert len(requests) == 5
-    for request, expected in zip(requests, [[], [1, 2], [3, 4], [1, 2], []]):
+    for request, expected in zip(requests, [[1, 2], [3, 4], [1, 2, 3, 4], [3, 4], []]):
         body = next(m for m in reversed(request) if m["role"] == "user")["content"]
         if not expected:
             assert isinstance(body, str) and "本次实际附图" not in body
@@ -87,7 +85,9 @@ async def test_four_pages_with_notes_and_reread(engine, tmp_path):
                       for p in body if p["type"] == "image_url"]
             assert [data[8:] for data in images] == [f"page-{i}".encode() for i in expected]
             assert "本次实际附图" in body[0]["text"]
-    assert "前两页完成1至13题" in str(requests[2])
+    assert requests[1][-2]["role"] == "tool"
+    assert requests[1][-1]["role"] == "user"
+    assert "前两页完成1至13题" in requests[2][-1]["content"][0]["text"]
     assert len(original.images) == 2 and original.images[0].data.endswith(b"page-1")
     assert "view_images" not in agent.tools.tools
     for file in tmp_path.rglob("*"):
@@ -108,8 +108,8 @@ async def test_quoted_history_limits_missing_and_conversation_scope(tmp_path):
         return [i["status"] for i in result["items"]]
     assert await read(*pages(1, mid="foreign")) == ["not_found"]
     assert await read(*pages(3, 3, 4, 1, mid="quoted")) == [
-        "sent", "sent_duplicate", "sent", "request_limit"]
-    assert [i.data[8:] for i in browser.take().outbound_images] == [b"page-3", b"page-4"]
+        "sent", "sent_duplicate", "sent", "sent"]
+    assert [i.data[8:] for i in browser.take().outbound_images] == [b"page-3", b"page-4", b"page-1"]
     assert browser.take() is None
     (tmp_path / msg.attachments[0].resource_id).unlink()
     assert await read(*pages(1, 2, mid="paper")) == ["unavailable", "sent"]
@@ -118,7 +118,7 @@ async def test_quoted_history_limits_missing_and_conversation_scope(tmp_path):
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-async def test_followup_after_restart_only_reads_requested_page(tmp_path, enabled):
+async def test_followup_after_restart_previews_then_reads_requested_page(tmp_path, enabled):
     service = ImageUnderstandingService(path=tmp_path / "images", enabled=enabled)
     path = tmp_path / "history.jsonl"
     history = ShortTermMemoryService(path=path)
@@ -151,7 +151,26 @@ async def test_followup_after_restart_only_reads_requested_page(tmp_path, enable
                                         long_term_memory=LongTermMemoryBundle([], []))
     assert answer.content == "完成"
     if enabled:
-        assert snapshots[:2] == [None, None]
+        assert [v.data[8:] for v in snapshots[0].images] == [b"page-1", b"page-2"]
+        assert snapshots[1] is None
         assert [v.data[8:] for v in snapshots[2].images] == [b"page-3"]
     else:
         assert snapshots == [None]
+
+
+def test_preview_prefers_current_then_quote_then_newest_history(tmp_path):
+    service = ImageUnderstandingService(path=tmp_path)
+    msg = paper(service)
+    messages = [replace(msg, message_id=mid, attachments=[msg.attachments[i]])
+                for i, mid in enumerate(("old", "quote", "recent", "paper"))]
+    for ctx, expected in [
+        (replace(context(), reply_to_message_id="quote"), ["paper", "quote"]),
+        (context(), ["paper", "recent"]),
+        (replace(context(), message_id="text"), ["paper", "recent"]),
+    ]:
+        browser = ImageBrowser(service, ctx, messages)
+        browser.prime()
+        state = browser.state(ctx)
+        assert [a["message_id"] for a in state["本次实际附图"]] == expected
+        assert len(browser.take().outbound_images) == 2
+        assert "本次实际附图" not in browser.state(ctx)
