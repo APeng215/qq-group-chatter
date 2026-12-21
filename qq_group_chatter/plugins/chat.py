@@ -44,26 +44,25 @@ if on_message is not None:
 
 
 async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: ChatOrchestrator,
-                                *, proposal_trial=None) -> None:
+                                *, rsi=None) -> None:
     text = _message_text_from_event(event)
     if not should_record_message(event, text):
         return
-    # Explicit offline injection only. The production matcher never supplies a trial.
-    if proposal_trial is not None and proposal_trial.active and text.startswith(("神奈需求", "查看方案", "批准方案")):
-        segments = event.original_message
-        if (len(segments) != 1 or segments[0].type != "text" or event.reply is not None
-                or event.self_id != int(bot.self_id)):
-            return
-        if (isinstance(event, GroupMessageEvent) and event.message_type == "group"
-                and text.startswith("神奈需求")):
-            answer = await proposal_trial.request(event, text)
-        elif (isinstance(event, PrivateMessageEvent) and event.message_type == "private"
-              and not hasattr(event, "group_id") and not text.startswith("神奈需求")):
-            answer = proposal_trial.review(event, text)
-        else:
-            return
-        await bot.send(event, answer)
-        return
+    # Only offline replay passes an RSI instance. Reuse normal wake-up checks.
+    if rsi is not None and rsi.active and should_reply_to_message(event):
+        if (event.self_id == int(bot.self_id)
+                and isinstance(event, (GroupMessageEvent, PrivateMessageEvent))
+                and all(segment.type in {"text", "reply", "at"} for segment in event.original_message)):
+            if isinstance(event, GroupMessageEvent) and event.message_type == "group":
+                answer = await rsi.request(event, text)
+                if answer:
+                    await bot.send(event, answer)
+                    return
+            elif (isinstance(event, PrivateMessageEvent) and event.message_type == "private"
+                  and not hasattr(event, "group_id") and event.user_id == rsi.admin_id
+                  and event.sub_type == "friend"):
+                if await rsi.private(bot, event, text):
+                    return
     context = _context_from_event(event)
     if context is None:
         return
