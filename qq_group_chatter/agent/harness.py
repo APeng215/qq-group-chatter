@@ -97,6 +97,11 @@ class Harness:
             sid = cursor.get("session") or str(uuid4())
             history = await self.history.get_recent(context.conversation_id, limit=None)
             new = delta(history, context, cursor)
+            browser = None
+            if agent.image_service and agent.image_service.enabled:
+                from .image_browser import ImageBrowser
+                browser = ImageBrowser(agent.image_service, context, history)
+                image_snapshot = None
             snapshot = image_snapshot or ImageSnapshot()
             archive = [replace(r, content=snapshot.render_content(r.content, r.message_id, archive=True, sent_only=True))
                        for r in conversation_archive or []]
@@ -116,7 +121,7 @@ class Harness:
                 "当前消息指向：" + _format_addressed_to_bot(context),
                 _format_quoted_message(context, history),
                 "当前用户消息：" + _format_current_user_message(context, user_message)])
-            bridge = TurnBridge(agent, context, prompt, transient, image_snapshot, on_search_start)
+            bridge = TurnBridge(agent, context, prompt, transient, image_snapshot, on_search_start, browser)
             patch = directory / "qq.yml"
             patch.write_text(PATCH, encoding="utf8")
             async with AsyncExitStack() as stack:

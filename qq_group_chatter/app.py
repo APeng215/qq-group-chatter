@@ -352,7 +352,8 @@ def create_default_application(
         short_term_memory=history,
         long_term_memory=long_term_memory,
         conversation_archive=conversation_archive,
-        chat_agent=ChatAgent(llm=resolved_chat_llm, tools=tools, harness=harness),
+        chat_agent=ChatAgent(llm=resolved_chat_llm, tools=tools, harness=harness,
+                             image_service=image_service, image_history=history),
         web_search=web_search,
         image_service=image_service,
     )

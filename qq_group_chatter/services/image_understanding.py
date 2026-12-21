@@ -230,39 +230,44 @@ class ImageUnderstandingService:
             r"图片|截图|照片|相片|表情包|梗图|画面|这张|那张|这幅|那幅|看图|图里|图中|图上|上图|发的图|刚才的图|刚刚的图|前面的图|上一张",
             current_text,
         ))
-        selected: dict[str, int] = {}
         for message in [*current, *quoted, *history]:
+            select = include_history or message in current or message in quoted
             for attachment in message.attachments:
-                entry: dict[str, object] = {
-                    "message_id": message.message_id, "user_id": message.user_id,
-                    "nickname": message.nickname, "position": attachment.position,
-                    "is_current": message.message_id == context.message_id,
-                    "resource_id": attachment.resource_id, "status": attachment.status,
-                    "media_type": attachment.media_type, "size_bytes": attachment.size_bytes,
-                    "duration_ms": attachment.duration_ms,
-                }
-                resource_id = attachment.resource_id
-                if not self.enabled:
-                    entry["status"] = "disabled"
-                elif resource_id in selected:
-                    entry.update(status="sent_duplicate", input_index=selected[resource_id])
-                elif message in history and not include_history:
-                    entry["status"] = "not_selected"
-                elif attachment.status == "ready" and resource_id:
-                    if len(snapshot.images) >= self.max_images:
-                        entry["status"] = "request_limit"
-                    else:
-                        resource = self.read_resource(resource_id)
-                        if resource is None:
-                            entry["status"] = "unavailable"
-                        else:
-                            data, media_type = resource
-                            snapshot.images.append(VisualImage(resource_id, media_type, data))
-                            selected[resource_id] = len(snapshot.images)
-                            entry.update(status="sent", input_index=len(snapshot.images))
-                snapshot.attachments.append(entry)
-        self._snapshots[id(snapshot)] = snapshot
+                self.append_image(snapshot, message, attachment, context, select=select)
         return snapshot
+
+    def append_image(self, snapshot: ImageSnapshot, message: ChatMessage, attachment: ImageAttachment,
+                     context: ConversationContext, *, select: bool = True) -> None:
+        selected = {image.resource_id: i for i, image in enumerate(snapshot.images, 1)}
+        entry: dict[str, object] = {
+            "message_id": message.message_id, "user_id": message.user_id,
+            "nickname": message.nickname, "position": attachment.position,
+            "is_current": message.message_id == context.message_id,
+            "resource_id": attachment.resource_id, "status": attachment.status,
+            "media_type": attachment.media_type, "size_bytes": attachment.size_bytes,
+            "duration_ms": attachment.duration_ms,
+        }
+        resource_id = attachment.resource_id
+        if not self.enabled:
+            entry["status"] = "disabled"
+        elif resource_id in selected:
+            entry.update(status="sent_duplicate", input_index=selected[resource_id])
+        elif not select:
+            entry["status"] = "not_selected"
+        elif attachment.status == "ready" and resource_id:
+            if len(snapshot.images) >= self.max_images:
+                entry["status"] = "request_limit"
+            else:
+                resource = self.read_resource(resource_id)
+                if resource is None:
+                    entry["status"] = "unavailable"
+                else:
+                    data, media_type = resource
+                    snapshot.images.append(VisualImage(resource_id, media_type, data))
+                    entry.update(status="sent", input_index=len(snapshot.images))
+        snapshot.attachments.append(entry)
+        if len(snapshot.attachments) == 1:
+            self._snapshots[id(snapshot)] = snapshot
 
     def collect_unused(self, *, grace_seconds: float = 60) -> None:
         keep = self._references()

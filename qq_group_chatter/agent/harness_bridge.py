@@ -92,8 +92,11 @@ class LocalServer(uvicorn.Server):
 
 
 class TurnBridge:
-    def __init__(self, agent, context, prompt, transient, images, notice):
+    def __init__(self, agent, context, prompt, transient, images, notice, browser=None):
         self.llm, self.registry, self.limits = agent._llm, agent.tools, agent.limits
+        self.browser = browser
+        if browser:
+            self.registry = browser.bind(self.registry)
         self.context, self.prompt, self.transient = context, prompt, transient
         self.images, self.notice = images, SearchNotice(context, notice)
         self.key = secrets.token_hex(32)
@@ -198,8 +201,9 @@ class TurnBridge:
                 or (self.limits.tool_calls and self.executions >= self.limits.tool_calls) or self.sticker)
         with observe_duration(metric=LLM_LATENCY_SECONDS, labels={"component": "chat_agent"},
                               log_name="llm_call", log_fields={"component": "chat_agent"}):
+            images = (self.browser.take() if self.browser else self.images) if ordinary else None
             reply = await self.llm.ainvoke_messages(messages, tools=definitions,
-                tool_choice="none" if last else "auto", image_snapshot=self.images if ordinary else None,
+                tool_choice="none" if last else "auto", image_snapshot=images,
                 trace_context=dict(round_id=self.context.round_id, attempt=self.models,
                                    current_user_message=self.prompt if ordinary else "[压缩]"))
         self.trace_id = reply.trace_id

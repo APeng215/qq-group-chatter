@@ -37,11 +37,11 @@
 
 ## 图片理解
 
-- 默认 `IMAGE_UNDERSTANDING_ENABLED=true`，每次模型请求最多 `IMAGE_UNDERSTANDING_MAX_IMAGES_PER_REQUEST=4` 张；聊天、搜索增强和 planner 复用本轮图片快照。
+- 默认 `IMAGE_UNDERSTANDING_ENABLED=true`，单次模型请求默认 `IMAGE_UNDERSTANDING_MAX_IMAGES_PER_REQUEST=2` 张。Harness 和 legacy 主聊天由 `agent/image_browser.py` 提供会话内的 list_images、view_images。按需选图，下一次推理用完即释放；不把图片字节写入工具结果或会话。后台 planner 保留独立快照。
 - 关闭后不下载新图，也不向任何模型发送图片，文字聊天照常运行；修改配置后重启生效。
-- 只使用 NapCat 推送的图片事件和 URL，不通过 `get_image`、`get_msg` 回查图片或历史。
+- 只使用 OneBot 推送的图片事件和 URL，不通过 `get_image`、`get_msg` 回查图片或历史。
 - 图片缓存在 `.mem0/images/`，短期记忆保存附件引用；原始归档不保存图片引用。不要提交缓存或在 trace 中写入图片 Base64。
-- 本轮图片和直接引用的图片优先输入；其他历史图片只在本轮文字明确提图时补入，不为普通聊天自动填满图片配额。未选中的历史图片使用中性标记，不能伪装成下载失败。
+- 后台快照优先选本轮图片和直接引用的图片；其他历史图片只在本轮文字明确提图时补入，不为普通聊天自动填满图片配额。未选中的历史图片使用中性标记，不能伪装成下载失败。
 
 ## 记忆边界
 

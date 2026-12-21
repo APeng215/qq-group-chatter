@@ -125,8 +125,11 @@ def _looks_like_template_leak(value: str) -> bool:
 
 
 class ChatAgent:
-    def __init__(self, llm: Any | None = None, *, json_output_enabled: bool = False, tools=None, limits=None, harness=None):
+    def __init__(self, llm: Any | None = None, *, json_output_enabled: bool = False, tools=None, limits=None, harness=None,
+                 image_service=None, image_history=None):
         self.harness = harness
+        self.image_service = image_service
+        self.image_history = image_history
         from qq_group_chatter.agent.tools import ToolRegistry
         from qq_group_chatter.agent.tool_loop import AgentLimits
         self.tools = tools if tools is not None else ToolRegistry()
@@ -149,6 +152,13 @@ class ChatAgent:
         if self.harness is not None:
             return await self.harness.reply(self, context, user_message, long_term_memory,
                 conversation_archive, memory_warning, image_snapshot, on_search_start)
+        browser = None
+        if self.image_service and self.image_service.enabled and hasattr(self._llm, "ainvoke_messages"):
+            from .image_browser import ImageBrowser
+            history = (await self.image_history.get_recent(context.conversation_id, limit=None)
+                       if self.image_history is not None else short_term_messages)
+            browser = ImageBrowser(self.image_service, context, history)
+            image_snapshot = None
         prompt = self._build_prompt(
             user_message=user_message,
             context=context,
@@ -165,7 +175,7 @@ class ChatAgent:
             result = await run_tools(self._llm, self.tools, self.limits,
                 prompt=prompt, system_prompt=CHAT_AGENT_SYSTEM_PROMPT,
                 context=context,
-                image_snapshot=image_snapshot, on_search_start=on_search_start)
+                image_snapshot=image_snapshot, on_search_start=on_search_start, browser=browser)
             if isinstance(result, StickerReply):
                 return ChatReplyDecision(result.caption, result)
             return ChatReplyDecision(result)
