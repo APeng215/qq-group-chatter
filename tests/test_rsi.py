@@ -29,7 +29,7 @@ def trial(monkeypatch, tmp_path):
 
 
 async def enter(trial, text, output=None, *, private=False, uid=ADMIN, bot_id=201, mid=1,
-                subtype=None, quote=None, author=201, receipt=501):
+                subtype=None, quote=None, author=201, receipt=501, group=301):
     trial.model.ainvoke.return_value = output if isinstance(output, str) else json.dumps(output)
     msg = Message(text)
     cls = PrivateMessageEvent if private else GroupMessageEvent
@@ -40,7 +40,7 @@ async def enter(trial, text, output=None, *, private=False, uid=ADMIN, bot_id=20
                 sub_type=subtype or ("friend" if private else "normal"), reply=reply,
                 original_message=msg, message=msg, raw_message=text, font=0,
                 sender={"user_id": ADMIN, "nickname": "阿鹏"},
-                **({} if private else {"group_id": 301}))
+                **({} if private else {"group_id": group}))
     bot = SimpleNamespace(send=AsyncMock(return_value={"message_id": receipt}), self_id=str(bot_id))
     await chat._handle_message_event(bot, event, None, rsi=trial)
     return bot.send.await_args.args[1] if bot.send.await_count else None
@@ -168,10 +168,12 @@ async def test_private_review_and_nondefault_rollback(trial):
     assert await enter(trial, "给我看看", {"view": 1}, private=True, uid=102) is None
     await confirm(trial)
     previous = trial.release.live
+    previous_file = trial.release.artifact
     await propose(trial, mid=2, request="神奈，欢迎语更简短些", preset="brief", receipt=502)
     trial.release.healthy = False
     assert "恢复上一版本" in await confirm(trial, quote=502)
     assert trial.release.live == previous == (1, COPY["friendly"])
+    assert trial.release.artifact == previous_file and previous_file
 
 
 @pytest.mark.parametrize("receipt", [None, 501])
@@ -227,3 +229,50 @@ async def test_discuss_then_revise_without_executing(trial):
     assert not trial.release.steps
     assert "模拟发布成功" in await confirm(trial, quote=2)
     assert trial.release.live[1] == COPY["brief"]
+
+
+async def test_build_composed_reply_only_after_confirmation(trial):
+    await enter(trial, REQUEST, {"opening": "hello", "ending": "play"}, uid=102)
+    assert trial.release.artifact is None
+    assert "欢迎新朋友！有空一起玩呀！" in trial.inbox.messages[0][2]
+    await confirm(trial, quote=1)
+    assert json.loads(trial.release.artifact) == {"welcome_text": "欢迎新朋友！有空一起玩呀！"}
+    assert trial.release.live[1] not in COPY.values()
+
+
+async def test_independent_check_rejects_unapproved_file(trial, monkeypatch):
+    from qq_group_chatter.services import rsi_workspace
+    verify = rsi_workspace.verify
+    def tamper(root, baseline, expected):
+        (root / "ordinary.json").write_text("changed")
+        return verify(root, baseline, expected)
+    monkeypatch.setattr(rsi_workspace, "verify", tamper)
+    await propose(trial)
+    assert "验收失败" in await confirm(trial)
+    assert trial.release.artifact is None and not trial.release.pushed
+
+
+async def test_independent_check_rejects_wrong_reply(trial, monkeypatch):
+    from qq_group_chatter.services import rsi_workspace
+    monkeypatch.setattr(rsi_workspace, "welcome_reply", lambda *a, **kw: "wrong")
+    await propose(trial)
+    assert "验收失败" in await confirm(trial)
+    assert trial.release.artifact is None and not trial.release.pushed
+
+
+async def test_another_group_cannot_discuss_or_replace_plan(trial):
+    await propose(trial)
+    for decision in ({"discuss": 1, "answer": "不可见"}, {"revise": 1, "preset": "brief"}):
+        assert await enter(trial, "神奈，刚才的提案", decision, group=302) is None
+        assert json.loads(trial.model.ainvoke.await_args.args[0])["candidates"] == []
+    assert trial.version == 1 and not trial.release.steps
+
+
+@pytest.mark.parametrize("choice", [
+    {"opening": "hello", "ending": "custom"},
+    {"opening": "hello", "ending": "chat", "path": "other"},
+    {"opening": "hello", "ending": "play", "preset": "friendly"},
+])
+async def test_only_registered_parts_and_exact_fields(trial, choice):
+    await enter(trial, REQUEST, choice)
+    assert not trial.pending and not trial.inbox.messages
