@@ -346,3 +346,36 @@ async def test_case_events_distinguish_attempt_from_success(caplog):
     assert result["result"] == "error" and result["reason"] == "unknown_tool"
     assert [r["decision"] for r in rows if r["event"] == "agent_decision"] == ["tools", "reply"]
     assert all(s not in caplog.text for s in ("secret-query", "secret-answer", "private thought"))
+
+
+@pytest.mark.parametrize("text", [
+    "神奈，帮我喊一下平时打卫戍的队友",
+    "神奈，把上回一起玩卫戍的叫来吧",
+    "神奈，刚说的那件事先别办了",
+    "神奈，改成明天下午吧",
+])
+async def test_natural_requests_reach_harness_without_command_syntax(chat_harness, text, monkeypatch, tmp_path):
+    from nonebot.adapters.onebot.v11 import GroupMessageEvent, Message
+    from qq_group_chatter.plugins import chat
+    from unittest.mock import AsyncMock
+    from qq_group_chatter.services.group_keywords import GroupKeywords
+
+    monkeypatch.setattr(chat, "group_keywords", GroupKeywords(tmp_path / "words.json"))
+    monkeypatch.setattr(chat, "CHAT_KEYWORD_TRIGGER_ENABLED", True)
+    event = GroupMessageEvent(time=1, self_id=123, post_type="message", sub_type="normal",
+        user_id=456, message_type="group", message_id=1, group_id=789,
+        message=Message(text), original_message=Message(text),
+        raw_message=text, font=0, sender={"user_id": 456, "nickname": "tester"})
+    model = Model([("收到", [])])
+    agent = ChatAgent(model, harness=chat_harness)
+
+    async def handle(**kwargs):
+        await agent.generate_reply(context=kwargs["context"], user_message=kwargs["user_message"],
+                                   short_term_messages=[], long_term_memory=LongTermMemoryBundle([], []))
+
+    bot = SimpleNamespace(send=AsyncMock())
+    await chat._handle_message_event(bot, event, SimpleNamespace(handle_message=handle))
+    assert text in model.messages[0][-1]["content"]
+    assert "无需固定口令" in model.messages[0][0]["content"]
+    assert "身份和授权以系统校验为准" in model.messages[0][0]["content"]
+    bot.send.assert_not_awaited()
