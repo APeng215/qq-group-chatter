@@ -16,6 +16,18 @@ pytestmark = pytest.mark.skipif(not shutil.which("node") or not
     reason="requires Monty and git")
 
 
+def test_codex_sets_medium_without_inheriting_user_config(monkeypatch):
+    from qq_group_chatter.services import mac_worker
+
+    def run(args, *, cwd, **kwargs):
+        assert "--ignore-user-config" in args
+        assert args[args.index("-c") + 1] == 'model_reasoning_effort="medium"'
+        (cwd / "result.json").write_text('{"source":"ok"}')
+
+    monkeypatch.setattr(mac_worker.subprocess, "run", run)
+    assert mac_worker.codex("test", mac_worker.SCHEMA) == {"source": "ok"}
+
+
 async def setup(live):
     live.delivery = Delivery(live, live.publisher.path.parent)
     await submit(live)

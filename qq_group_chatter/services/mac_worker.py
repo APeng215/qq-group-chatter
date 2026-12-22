@@ -42,7 +42,8 @@ def codex(prompt, schema):
     with tempfile.TemporaryDirectory(prefix="rsi-codex-") as directory:
         root = Path(directory)
         (root / "schema.json").write_text(json.dumps(schema))
-        args = [CLI, "exec", "--ignore-user-config", "--no-subagents", "--disable", "shell_tool",
+        args = [CLI, "exec", "--ignore-user-config", "-c", 'model_reasoning_effort="medium"',
+                "--no-subagents", "--disable", "shell_tool",
                 "--disable", "unified_exec", "--disable", "apps", "--sandbox", "read-only",
                 "--ephemeral", "--skip-git-repo-check", "--output-schema", "schema.json",
                 "--output-last-message", "result.json", "-"]
