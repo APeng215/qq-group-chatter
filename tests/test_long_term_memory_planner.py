@@ -532,7 +532,7 @@ async def test_planner_rejects_delete_for_missing_or_cross_scope_target():
     assert operations == []
 
 
-async def test_planner_counts_delete_as_writable_operation():
+async def test_planner_keeps_both_adds_after_delete():
     planner = LongTermMemoryPlanner(
         llm=FakePlannerLLM(
             {
@@ -572,10 +572,10 @@ async def test_planner_counts_delete_as_writable_operation():
         global_memories=[],
     )
 
-    assert [operation.action for operation in operations] == ["delete", "add"]
+    assert [operation.action for operation in operations] == ["delete", "add", "add"]
 
 
-async def test_planner_limits_writable_operations_to_two():
+async def test_planner_keeps_all_valid_writes():
     planner = LongTermMemoryPlanner(
         llm=FakePlannerLLM(
             {
@@ -614,7 +614,7 @@ async def test_planner_limits_writable_operations_to_two():
         global_memories=[],
     )
 
-    assert [operation.content for operation in operations] == ["第一条", "第二条"]
+    assert [operation.content for operation in operations] == ["第一条", "第二条", "第三条"]
 
 
 async def test_planner_prompt_includes_global_memories():
@@ -798,7 +798,7 @@ async def test_planner_parses_usage_updates_with_operations_from_single_response
     )
 
 
-async def test_planner_keeps_usage_updates_separate_from_writable_operation_limit():
+async def test_planner_keeps_usage_updates_separate_from_writes():
     planner = LongTermMemoryPlanner(
         llm=FakePlannerLLM(
             {
@@ -831,7 +831,6 @@ async def test_planner_keeps_usage_updates_separate_from_writable_operation_limi
                 ],
             }
         ),
-        max_writable_operations=2,
     )
 
     result = await planner.plan(
@@ -842,7 +841,7 @@ async def test_planner_keeps_usage_updates_separate_from_writable_operation_limi
         global_memories=[],
     )
 
-    assert [operation.content for operation in result.operations] == ["第一条", "第二条"]
+    assert [operation.content for operation in result.operations] == ["第一条", "第二条", "第三条"]
     assert result.usage_updates == [
         LongTermMemoryUsageUpdate(scope="user", target_id="mem-user-1", confidence=0.9),
         LongTermMemoryUsageUpdate(
