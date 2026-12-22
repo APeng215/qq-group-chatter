@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
+from functools import partial
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -18,12 +18,6 @@ from qq_group_chatter.prompt_loader import load_prompt
 def scope(context):
     if context.conversation_type == "group" and context.bot_user_id and context.group_id:
         return f"{context.bot_user_id}:{context.group_id}"
-
-
-def similarity(a, b):
-    if len(a) != len(b):
-        return -1
-    return sum(x*y for x, y in zip(a, b)) / max(math.hypot(*a)*math.hypot(*b), 1e-9)
 
 
 class Stickers:
@@ -148,48 +142,35 @@ class Stickers:
             return {"error": "没拿到这张图"}
         return await self.learn(context, msg, a, hint)
 
-    async def react(self, *, context, intent, fallback, caption=""):
+    async def inventory(self, *, context):
         room = scope(context)
-        if not room or not self.images.enabled or not fallback.strip():
-            return {"error": "请只用文字回答"}
+        if not room or not self.images.enabled:
+            return {"error": "当前无法使用群表情"}
         with self.db() as db:
-            rows = db.execute("SELECT hash,meaning,vector,seen,learned,sent FROM stickers WHERE room=?", (room,)).fetchall()
-        eligible = [r for r in rows if time()-r[4] > 120 and time()-r[5] > 3600]
-        if not eligible or any(time()-r[5] < 180 for r in rows):
-            return {"available": False}
-        msg = await self.history.get_message(context.conversation_id, context.message_id)
-        if not msg:
-            return {"available": False}
-        nearby = await self.nearby(context, msg)
-        recent = await self.history.get_recent(context.conversation_id, 12)
-        exclude = {a.resource_id for m in recent if time()-m.timestamp < 600 for a in m.attachments}
-        query = await self.vector(intent + " " + msg.content[:200])
-        eligible = [r for r in eligible if r[0] not in exclude]
-        eligible.sort(key=lambda r: similarity(query,json.loads(r[2])) + min(r[3],10)*0.003, reverse=True)
-        choices = eligible[:min(5,self.images.max_images)]
-        if not choices:
-            return {"available": False}
+            rows = db.execute("SELECT rowid,meaning FROM stickers WHERE room=? ORDER BY rowid", (room,))
+            items = [{"id": key, "meaning": meaning} for key, meaning in rows]
+        return {"total": len(items), "items": items}
+
+    def picture(self, room, key):
         with self.db() as db:
-            pictures = [VisualImage(r[0], *db.execute("SELECT mime,picture FROM stickers WHERE room=? AND hash=?",
-                        (room,r[0])).fetchone()) for r in choices]
-        result = await self.understand("choose", {"附近对话": nearby, "当前发言": msg.content[:500],
-            "想表达": intent, "配文": caption, "候选含义": [r[1] for r in choices]}, pictures)
-        index = result.get("choice")
-        if type(index) is not int or not 1 <= index <= len(choices):
+            return db.execute("SELECT picture FROM stickers WHERE room=? AND rowid=?", (room, key)).fetchone()[0]
+
+    async def react(self, *, context, fallback, intent="", caption="", ids=None, send_all=False):
+        catalog = await self.inventory(context=context)
+        if not catalog.get("items"):
             return {"available": False}
-        pic = pictures[index-1]
-        latest = await self.history.get_recent(context.conversation_id, 12)
-        if any(a.resource_id == pic.resource_id for m in latest if time()-m.timestamp < 600 for a in m.attachments):
+        available = {item["id"] for item in catalog["items"]}
+        if send_all:
+            ids = [item["id"] for item in catalog["items"]]
+        elif ids is None:
+            msg = await self.history.get_message(context.conversation_id, context.message_id)
+            result = await self.understand("choose", {"当前发言": msg.content if msg else "",
+                "想表达": intent, "配文": caption, "本群收藏": catalog["items"]}, [])
+            ids = result.get("ids")
+        if not ids or not isinstance(ids, list) or any(type(i) is not int or i not in available for i in ids):
             return {"available": False}
-        with self.db() as db:
-            # Reserve before returning to the sender, including concurrent replies.
-            stamp = time()
-            updated = db.execute("""UPDATE stickers SET sent=? WHERE room=? AND hash=? AND sent<?
-                AND NOT EXISTS (SELECT 1 FROM stickers WHERE room=? AND sent>?)""",
-                (stamp,room,pic.resource_id,stamp-3600,room,stamp-180))
-            if not updated.rowcount:
-                return {"available": False}
-        return StickerReply(caption.strip(), fallback.strip(), pic.data)
+        return StickerReply(caption.strip(), fallback.strip(),
+                            tuple(partial(self.picture, scope(context), key) for key in ids))
 
     def tools(self):
         def tool(name, desc, props, required, handler):
@@ -199,6 +180,8 @@ class Stickers:
         return [
             tool("sticker_collect", "仅群友明确让你收藏或教你用表情时，收藏随本条发来或直接引用的图片。hint 填群友教的用法，position 是原消息内从1起的位置。不要猜选历史图片。",
                  {"hint":text,"position":{"type":"integer","minimum":1}}, [], self.collect),
-            tool("sticker_react", "仅轻松玩梗时偶尔用本群表情接话，严肃、求助、伤心、办事时不用。单独作为最后一步调用。intent 写情绪和接梗意图，caption 可选，省略则只发图，fallback 必填发送失败时的自然文字回复。没合适的就直接用文字，不重试也不解释选图。",
-                 {"intent":text,"caption":text,"fallback":text}, ["intent","fallback"], self.react),
+            tool("sticker_list", "查询当前群表情库存总数及全部编号和含义。编号仅用于选图。", {}, [], self.inventory),
+            tool("sticker_react", "把表情加入本轮回复。按 sticker_list 的 ids 顺序选图，或 send_all=true 发全部；也可只写 intent 让模型按语境选。可继续选图或使用其他工具。fallback 是所有图片发送失败时的文字。",
+                 {"intent":text,"caption":text,"fallback":text,"send_all":{"type":"boolean"},
+                  "ids":{"type":"array","items":{"type":"integer"},"minItems":1}}, ["fallback"], self.react),
         ]

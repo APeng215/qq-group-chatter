@@ -18,7 +18,6 @@ import uvicorn
 
 from qq_group_chatter.models import StickerReply
 from .search_notice import SearchNotice
-from .deepseek_llm import ToolModelResponse
 from qq_group_chatter.observability import LLM_LATENCY_SECONDS, log_event, observe_duration
 
 PREFIX = "mcp__qq__"
@@ -102,7 +101,7 @@ class TurnBridge:
         self.key = secrets.token_hex(32)
         self.models = self.executions = 0
         self.cache = {}
-        self.trace_id = self.sticker = self.error = self.sticker_answer = None
+        self.trace_id = self.sticker = self.error = None
         self.actions = []
         self.lock = asyncio.Lock()
         self.active = True
@@ -124,7 +123,7 @@ class TurnBridge:
         self.manager = StreamableHTTPSessionManager(app=server, json_response=True, stateless=True)
 
     async def execute(self, name, args):
-        if not self.active or name not in self.allowed or self.sticker_answer:
+        if not self.active or name not in self.allowed:
             return '{"error":"unavailable"}'
         key = (name, json.dumps(args, sort_keys=True))
         if key in self.cache:
@@ -145,12 +144,11 @@ class TurnBridge:
         except TimeoutError:
             value = {"error": "tool_timeout"}
         if isinstance(value, StickerReply):
+            if self.sticker:
+                value = StickerReply(value.caption or self.sticker.caption, value.fallback,
+                                     self.sticker.pictures + value.pictures)
             self.sticker = value
-            self.sticker_answer = value.caption or "[表情包]"
-            value = {"caption": value.caption}
-        elif name == "sticker_react" and isinstance(value, dict) and (
-                value.get("available") is False or "error" in value):
-            self.sticker_answer = args.get("fallback")
+            value = {"本轮累计待发表情数": len(value.pictures), "已选好，无需重复选择": True}
         output = json.dumps(value, ensure_ascii=False, default=str)
         if self.allowed[name].cacheable:
             self.cache[key] = output
@@ -164,9 +162,6 @@ class TurnBridge:
         return output
 
     async def model(self, body):
-        if self.sticker_answer:
-            final = ToolModelResponse(self.sticker_answer, [], None, "stop", None)
-            return Response(event_stream(self.llm.model, final), media_type="text/event-stream")
         if self.limits.model_calls and self.models >= self.limits.model_calls:
             raise RuntimeError("model limit")
         self.models += 1
@@ -205,7 +200,7 @@ class TurnBridge:
                 system = "\n".join(b.get("text", "") for b in system)
         messages.insert(0, dict(role="system", content=system))
         last = ((self.limits.model_calls and self.models >= self.limits.model_calls)
-                or (self.limits.tool_calls and self.executions >= self.limits.tool_calls) or self.sticker)
+                or (self.limits.tool_calls and self.executions >= self.limits.tool_calls))
         with observe_duration(metric=LLM_LATENCY_SECONDS, labels={"component": "chat_agent"},
                               log_name="llm_call", log_fields={"component": "chat_agent"}):
             images = (self.browser.take() if self.browser else self.images) if ordinary else None

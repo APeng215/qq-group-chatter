@@ -280,7 +280,7 @@ class LongTermMemoryIngestionJob:
 class StickerReply:
     caption: str
     fallback: str
-    data: bytes = field(repr=False)
+    pictures: tuple[Callable[[], bytes], ...] = field(repr=False)
 
 
 @dataclass(frozen=True)

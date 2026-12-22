@@ -70,27 +70,24 @@ async def test_manual_quote_and_reject_photo(tmp_path):
     assert "error" in await lib.collect(context=replace(c, reply_to_message_id=None))
 
 
-async def test_reaction_end_to_end_and_cooldown(tmp_path, chat_harness):
+async def test_reaction_end_to_end_and_repeat(tmp_path, chat_harness):
     lib, msg = await setup(tmp_path)
     await lib.collect(context=ctx())
-    with lib.db() as db:
-        db.execute("UPDATE stickers SET learned=0")
     await lib.history.clear(ctx().conversation_id)
     await lib.history.add_message(replace(msg, content="哈哈又歪了", attachments=[]))
-    lib.llm.ainvoke.return_value = '{"choice":0}'
+    lib.llm.ainvoke.return_value = '{"ids":[]}'
     assert await lib.react(context=ctx(), intent="假哭", fallback="呜") == {"available":False}
-    lib.llm.ainvoke.return_value = '{"choice":1}'
+    lib.llm.ainvoke.return_value = '{"ids":[1]}'
     registry = ToolRegistry()
     for tool in lib.tools():
         registry.register(tool)
     call = {"id":"a","type":"function","function":{"name":"mcp__qq__sticker_react",
             "arguments":json.dumps({"intent":"假哭","fallback":"呜"})}}
-    model = SimpleNamespace(model="deepseek-flash", trace_store=None, ainvoke_messages=AsyncMock(return_value=ToolModelResponse("", [call], "", "tool_calls", None)))
+    model = SimpleNamespace(model="deepseek-flash", trace_store=None, ainvoke_messages=AsyncMock(side_effect=[ToolModelResponse("", [call], "", "tool_calls", None), ToolModelResponse("[表情包]", [], "", "stop", None)]))
     decision = await ChatAgent(model, tools=registry, harness=chat_harness).generate_reply(user_message="哈哈又歪了",context=ctx(),
         short_term_messages=[],long_term_memory=LongTermMemoryBundle([],[]))
-    assert decision.content == "" and decision.sticker.data == PNG
-    assert await lib.react(context=ctx(),intent="假哭",fallback="呜") == {"available":False}
-    assert lib.llm.ainvoke.await_args.kwargs["image_snapshot"].images[0].data == PNG
+    assert decision.content == "" and decision.sticker.pictures[0]() == PNG
+    assert (await lib.react(context=ctx(),intent="假哭",fallback="呜")).pictures[0]() == PNG
 
 
 @pytest.mark.parametrize("caption,fail,expected", [
@@ -108,9 +105,47 @@ async def test_sticker_sending_and_memory(caption,fail,expected,monkeypatch):
         sent.append(value)
         return {"message_id": len(sent)}
     o = SimpleNamespace(record_assistant_reply=AsyncMock(return_value=None),record_sent_message=AsyncMock())
-    reply = PendingAssistantReply(ctx(),caption,1,sticker=StickerReply(caption,"呜",PNG))
+    reply = PendingAssistantReply(ctx(),caption,1,sticker=StickerReply(caption,"呜",(lambda: PNG,)))
     await _send_reply_and_record(SimpleNamespace(send=send),None,reply,o)
     assert sent == expected
     assert [c.kwargs["content"] for c in o.record_sent_message.await_args_list] == expected
     recorded = o.record_assistant_reply.await_args.args[0]
     assert recorded.sticker is None and recorded.content == "\n".join(expected)
+
+
+async def test_whole_collection_then_more_and_partial_send(tmp_path, chat_harness):
+    lib, msg = await setup(tmp_path)
+    await lib.collect(context=ctx())
+    with lib.db() as db:
+        for i in range(2, 65):
+            db.execute("INSERT INTO stickers(room,hash,meaning,picture) VALUES(?,?,?,?)",
+                       ("9:1", str(i), f"表情{i}", PNG + bytes([i])))
+    assert (await lib.inventory(context=ctx()))["total"] == 64
+    assert not (await lib.inventory(context=replace(ctx(), group_id="2")))["items"]
+    registry = ToolRegistry()
+    for tool in lib.tools():
+        registry.register(tool)
+    def call(key, name, **args):
+        item = dict(id=key, type="function", function=dict(name="mcp__qq__"+name, arguments=json.dumps(args)))
+        return ToolModelResponse("", [item], "", "tool_calls", None)
+    model = SimpleNamespace(model="deepseek-flash", trace_store=None, ainvoke_messages=AsyncMock(side_effect=[
+        call("a","sticker_list"), call("b","sticker_react", send_all=True, fallback="呜"),
+        call("c","sticker_react", ids=[64, 2], fallback="呜"),
+        ToolModelResponse("[表情包]", [], "", "stop", None)]))
+    decision = await ChatAgent(model, tools=registry, harness=chat_harness).generate_reply(
+        user_message="全发给我，最后两张再补一下", context=ctx(), short_term_messages=[],
+        long_term_memory=LongTermMemoryBundle([], []))
+    assert model.ainvoke_messages.await_count == 4
+    assert len(decision.sticker.pictures) == 66
+    assert decision.sticker.pictures[-1]() == PNG + bytes([2])
+    sent = []
+    async def send(event, value):
+        sent.append(value)
+        if len(sent) == 3:
+            raise RuntimeError()
+        return {"message_id":len(sent)}
+    o = SimpleNamespace(record_assistant_reply=AsyncMock(return_value=None),record_sent_message=AsyncMock())
+    await _send_reply_and_record(SimpleNamespace(send=send),None,
+        PendingAssistantReply(ctx(),decision.content,1,sticker=decision.sticker), o)
+    assert len(sent) == 66 and o.record_sent_message.await_count == 65
+    assert o.record_assistant_reply.await_args.args[0].content.count("[表情包]") == 65

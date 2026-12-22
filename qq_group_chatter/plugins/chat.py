@@ -400,24 +400,29 @@ async def _send_reply_and_record(
             from nonebot.adapters.onebot.v11 import MessageSegment
             if paragraphs:
                 await asyncio.sleep(1)
-            image = MessageSegment.image(reply.sticker.data)
-            image.data["sub_type"] = 1
-            try:
-                send_result = await bot.send(event, image)
-                sent_text = "[表情包]"
-            except Exception as exc:
-                record_error("sticker_send", exc)
-                sent_text = "" if paragraphs else reply.sticker.fallback
-                if sent_text:
-                    send_result = await bot.send(event, sent_text)
-            if sent_text:
-                await orchestrator.record_sent_message(context=reply.context, content=sent_text,
+            sent = []
+            for load in reply.sticker.pictures:
+                try:
+                    image = MessageSegment.image(load())
+                    image.data["sub_type"] = 1
+                    send_result = await bot.send(event, image)
+                except Exception as exc:
+                    record_error("sticker_send", exc)
+                    continue
+                sent.append("[表情包]")
+                await orchestrator.record_sent_message(context=reply.context, content=sent[-1],
                     message_id=_optional_event_text(_segment_value(send_result, "message_id")))
+            if not sent and not paragraphs:
+                sent.append(reply.sticker.fallback)
+                send_result = await bot.send(event, sent[-1])
+                await orchestrator.record_sent_message(context=reply.context, content=sent[-1],
+                    message_id=_optional_event_text(_segment_value(send_result, "message_id")))
+            sent_text = "\n".join(sent)
             reply = replace(reply, sticker=None, content="\n".join(filter(None, [reply.content, sent_text])))
     except Exception as exc:
         record_error("send_reply", exc)
         raise
-    log_event("reply_sent", paragraphs=len(paragraphs), sticker=sent_text == "[表情包]")
+    log_event("reply_sent", paragraphs=len(paragraphs), sticker=sent_text.startswith("[表情包]"))
     if AT.search(reply.content):
         reply = replace(reply, content=mention_text(reply.content))
 

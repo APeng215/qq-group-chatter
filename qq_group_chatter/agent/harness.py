@@ -156,7 +156,7 @@ class Harness:
                     answer = result.final_response or ""
                     if result.finish_reason != "completed" or not answer.strip() or bridge.error:
                         raise RuntimeError("incomplete turn")
-                    if bridge.sticker:
+                    if bridge.sticker and answer.strip() == "[表情包]":
                         answer = bridge.sticker.caption
                     if discloses_tool(answer, bridge.allowed):
                         raise ValueError("tool disclosure")
