@@ -405,20 +405,25 @@ async def _send_reply_and_record(
             if paragraphs:
                 await asyncio.sleep(1)
             sent = []
+            from qq_group_chatter.models import WebPicture
+            failed_photos = 0
             for load in reply.sticker.pictures:
+                photo = isinstance(load, WebPicture)
                 try:
                     image = MessageSegment.image(load())
-                    image.data["sub_type"] = 1
+                    if not photo:
+                        image.data["sub_type"] = 1
                     send_result = await bot.send(event, image)
                 except Exception as exc:
-                    record_error("sticker_send", exc)
+                    failed_photos += int(photo)
+                    record_error("image_send" if photo else "sticker_send", exc)
                     continue
-                log_event("sticker_sent", index=len(sent)+1)
-                sent.append("[表情包]")
+                log_event("image_sent" if photo else "sticker_sent", index=len(sent)+1)
+                sent.append("[图片]" if photo else "[表情包]")
                 await orchestrator.record_sent_message(context=reply.context, content=sent[-1],
                     message_id=_optional_event_text(_segment_value(send_result, "message_id")))
-            if not sent and not paragraphs:
-                sent.append(reply.sticker.fallback)
+            if failed_photos or (not sent and not paragraphs):
+                sent.append(f"有{failed_photos}张图片没发出去。" if failed_photos else reply.sticker.fallback)
                 send_result = await bot.send(event, sent[-1])
                 await orchestrator.record_sent_message(context=reply.context, content=sent[-1],
                     message_id=_optional_event_text(_segment_value(send_result, "message_id")))

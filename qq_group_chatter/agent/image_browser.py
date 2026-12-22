@@ -19,6 +19,7 @@ class ImageBrowser:
         self.messages = {m.message_id: m for m in sorted(messages, key=lambda m: m.timestamp)
                          if m.conversation_id == context.conversation_id and m.message_id
                          and m.role == "user" and m.attachments}
+        self.web = None
         self.requested = False
         self.notes: list[str] = []
         self.pending: ImageSnapshot | None = None
@@ -59,7 +60,15 @@ class ImageBrowser:
                 "notes": {"type": "string", "description": "前一批的阅读笔记，不含隐私或原图编码"}},
              "required": ["items"], "additionalProperties": False},
             self.view_images, cacheable=False, snapshot=self.state))
+        if self.service.enabled and "web_search" in base.tools:
+            from .web_pictures import WebPictures
+            self.web = WebPictures(self, base.tools["web_search"])
+            self.web.register(registry)
         return registry
+
+    async def close(self):
+        if self.web:
+            await self.web.close()
 
     @staticmethod
     def source(message: ChatMessage) -> dict:
@@ -89,6 +98,10 @@ class ImageBrowser:
             state["本次实际附图"] = [
                 {"图": index, "message_id": a["message_id"], "position": a["position"]}
                 for a in self.pending.attachments if (index := self.pending.sent_index(a)) is not None]
+            web_labels = [label for i, label in self.pending.image_labels.items()
+                          if i <= len(self.pending.outbound_images)]
+            if web_labels:
+                state["本次网络附图"] = web_labels
         return state
 
     async def list_images(self, offset: int = 0) -> dict:

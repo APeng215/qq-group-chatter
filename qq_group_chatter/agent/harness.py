@@ -126,6 +126,8 @@ class Harness:
             patch = directory / "qq.yml"
             patch.write_text(PATCH, encoding="utf8")
             async with AsyncExitStack() as stack:
+                if browser:
+                    stack.push_async_callback(browser.close)
                 process_dir = stack.enter_context(runtime_directory())
                 url = await stack.enter_async_context(bridge.serve())
                 runtime = DeepSeekHarness(profile="sdk-minimal", model=agent._llm.model,
@@ -156,7 +158,7 @@ class Harness:
                     answer = result.final_response or ""
                     if result.finish_reason != "completed" or not answer.strip() or bridge.error:
                         raise RuntimeError("incomplete turn")
-                    if bridge.sticker and answer.strip() == "[表情包]":
+                    if bridge.sticker and answer.strip() in {"[表情包]", "[图片]"}:
                         answer = bridge.sticker.caption
                     if discloses_tool(answer, bridge.allowed):
                         raise ValueError("tool disclosure")

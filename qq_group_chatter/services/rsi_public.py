@@ -68,6 +68,7 @@ PUBLIC = {
         "a2e7e3a28d25a0057f8b085834afa9c11127b29e"
     ],
     "pyproject.toml": [
+        "58e9e627b563c2c22ed7866355041322632d2b89",
         "29a1fdc211bcbdb71ae275403d1e31f5e4fa4d79",
         "4be3aaa4ca26be92ad05475cc45900d0aa4ac314",
         "5200682af408dc70e174cb2fd6caeeb6409ab380",
@@ -148,6 +149,7 @@ PUBLIC = {
         "fd4decae4314a368b9b4814f4e62766f3c50d238"
     ],
     "qq_group_chatter/agent/harness.py": [
+        "e3f8363d3c83baac4213bf2786784e076f98b875",
         "930f3c5829e93b91d029c2b6973f048c9fd82589",
         "a6e2e2b9ee9b0a443c76129a07790ebbf4b6e13b",
         "b44d426cae56f2b9f537f285273e70be130cef42",
@@ -156,6 +158,7 @@ PUBLIC = {
         "fec9f475a8b079566ede16c94df4894356dcb9a9"
     ],
     "qq_group_chatter/agent/harness_bridge.py": [
+        "d4d990dad97f3af35dd6c510cbae789ff3e86e03",
         "42d36e07e866a26fbdc708ce7032ffa0da2c4230",
         "4420c0c897db10674a6df065cbbedfffee9e2ce4",
         "46f5c446c6acff8b1266c4fd3cb0ba210efe8c01",
@@ -167,6 +170,7 @@ PUBLIC = {
         "21e6525dbf95d2c0e896f2a64b5bd95960b44fb7"
     ],
     "qq_group_chatter/agent/image_browser.py": [
+        "21f738d7c55b3bd7a6318a5b7ae9569c47f928b5",
         "376cdd4302f8620f96d0d494e8e9f1be4396fd11",
         "383c69b6c19ebdd1acc00ca63f1f328a7cbd7df9",
         "4f009224d724ca0bb0f0db7e4285c3562d170e88",
@@ -268,6 +272,7 @@ PUBLIC = {
         "36bb2ede69d3a9143a4f1014b0dcb19064e11ea2"
     ],
     "qq_group_chatter/models.py": [
+        "7f8c02732357968a4b8b69fbc46281f860711130",
         "0643486974402ae6470d49b3f993508b5b8b4f38",
         "09c8d4b9a8410fcddc68a61e15b111ba98cf2373",
         "1f732a80bc444a7cc2b4da24de47ccb0ece1117a",
@@ -340,6 +345,7 @@ PUBLIC = {
         "0ddc691bd73e1cc05113995978a45b1bf4869603"
     ],
     "qq_group_chatter/plugins/chat.py": [
+        "f89d3bc8058f5437cf12eb95c2c7a891041f6861",
         "0e32e9810fda5b3f971f7585351f335a9afa6fbc",
         "103dea49cf50c9d9e9471220b8aa052b267235a8",
         "146f1ff31b3ef6d20ec369359890b29ad54e6984",
@@ -411,6 +417,7 @@ PUBLIC = {
         "3f70f11922d0aac020c51014dd7b3bb62b164ebb"
     ],
     "qq_group_chatter/services/image_understanding.py": [
+        "100f0662f1ade1f2f0b2f5dd376d15196873da66",
         "25dbf271ecfbd08cbd64e021d6fc2eae33ba762e",
         "8b6bbc729fc8028c8cd541afcb79f3d63f04b53e",
         "cee8f56c0a8a720b82a8d6b4a83b0253ccee199f",
@@ -549,4 +556,13 @@ PUBLIC = {
         "6196bfaac55c6c6e35dadc55b14a04ee0f2d38db",
         "6450a8093a3b0222421f505ed7a4896d692b756d"
     ]
+    "docs/web-pictures.md": [
+        "eb46536ca97d6c9deacad12fff66b5806241da40",
+    ],
+    "qq_group_chatter/agent/web_page.py": [
+        "6047b24e3a1a5c637debbb4b327d82fcbc09760e",
+    ],
+    "qq_group_chatter/agent/web_pictures.py": [
+        "7108fb51e3abde125be36df17bb45b898dbf6738",
+    ],
 }
