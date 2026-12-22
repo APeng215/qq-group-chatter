@@ -7,6 +7,7 @@ from datetime import datetime
 from qq_group_chatter.agent.tools import AgentTool, ToolRegistry
 from qq_group_chatter.models import ChatMessage, ConversationContext, ImageSnapshot
 from qq_group_chatter.services.image_understanding import ImageUnderstandingService
+from qq_group_chatter.observability import hash_identifier, log_event
 from qq_group_chatter.time_utils import LOCAL_TIMEZONE
 
 
@@ -18,6 +19,7 @@ class ImageBrowser:
         self.messages = {m.message_id: m for m in sorted(messages, key=lambda m: m.timestamp)
                          if m.conversation_id == context.conversation_id and m.message_id
                          and m.role == "user" and m.attachments}
+        self.requested = False
         self.notes: list[str] = []
         self.pending: ImageSnapshot | None = None
 
@@ -96,6 +98,7 @@ class ImageBrowser:
                 "next_offset": offset + len(page) if offset + len(page) < len(messages) else None}
 
     async def view_images(self, items: list[dict], notes: str | None = None) -> dict:
+        self.requested = True
         if notes and notes not in self.notes:
             self.notes.append(notes)
         if self.pending is None:
@@ -132,6 +135,12 @@ class ImageBrowser:
                 origin["position"] = entry["position"]
                 origin["来源"] = ("当前消息" if mid == self.context.message_id else
                                   "直接引用" if mid == self.context.reply_to_message_id else "历史消息")
+                log_event("image_selected", source_message_hash=hash_identifier(mid),
+                          sender_hash=hash_identifier(msg.user_id),
+                          origin="current" if mid == self.context.message_id else
+                                 "quoted" if mid == self.context.reply_to_message_id else "history",
+                          sent_at=origin["time"], index=index, position=entry["position"],
+                          mode="requested" if self.requested else "preview", status=entry["status"])
                 sources.setdefault(index, {})[(mid, entry["position"])] = origin
             for index, origins in sources.items():
                 records = sorted(origins.values(), key=lambda item: item["time"])

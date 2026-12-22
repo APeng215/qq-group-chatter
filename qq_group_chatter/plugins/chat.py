@@ -96,7 +96,9 @@ async def _route_message(bot, event, context, text, orchestrator):
         if repeat:
             repeat.reset(context)
         key = (context.bot_user_id, context.conversation_id)
+        queued = perf_counter()
         async with _reply_locks.setdefault(key, asyncio.Lock()):
+            log_event("reply_lock", duration_ms=round((perf_counter()-queued)*1000, 2))
             await _handle_regular_chat(bot, event, context, text, orchestrator)
         return
 
@@ -389,8 +391,10 @@ async def _send_reply_and_record(
                 await asyncio.sleep(1)
             targets = list(dict.fromkeys(AT.findall(paragraph)))
             message = render_mentions(paragraph) if targets else paragraph
+            send_start = perf_counter()
             send_result = await bot.send(event, message)
             log_event("reply_part_sent", part=index + 1, mentions=len(targets),
+                      duration_ms=(perf_counter()-send_start)*1000,
                       sent_id_hash=hash_identifier(_segment_value(send_result, "message_id")))
             if hasattr(orchestrator, "record_sent_message"):
                 await orchestrator.record_sent_message(context=reply.context, content=mention_text(paragraph),
@@ -409,6 +413,7 @@ async def _send_reply_and_record(
                 except Exception as exc:
                     record_error("sticker_send", exc)
                     continue
+                log_event("sticker_sent", index=len(sent)+1)
                 sent.append("[表情包]")
                 await orchestrator.record_sent_message(context=reply.context, content=sent[-1],
                     message_id=_optional_event_text(_segment_value(send_result, "message_id")))

@@ -18,7 +18,7 @@ import uvicorn
 
 from qq_group_chatter.models import StickerReply
 from .search_notice import SearchNotice
-from qq_group_chatter.observability import LLM_LATENCY_SECONDS, log_event, observe_duration
+from qq_group_chatter.observability import case_context, LLM_LATENCY_SECONDS, log_event, observe_duration
 
 PREFIX = "mcp__qq__"
 
@@ -127,6 +127,7 @@ class TurnBridge:
             return '{"error":"unavailable"}'
         key = (name, json.dumps(args, sort_keys=True))
         if key in self.cache:
+            log_event("tool_cached", tool=name, trace_id=self.trace_id)
             return self.cache[key]
         if self.limits.tool_calls and self.executions >= self.limits.tool_calls:
             return '{"error":"tool_call_limit"}'
@@ -143,6 +144,10 @@ class TurnBridge:
                 value = await self.registry.call(name, args, context=self.context)
         except TimeoutError:
             value = {"error": "tool_timeout"}
+        except BaseException as exc:
+            log_event("tool_finished", **fields, duration_ms=(time.monotonic()-start)*1000,
+                      result="error", error_type=type(exc).__name__)
+            raise
         if isinstance(value, StickerReply):
             if self.sticker:
                 value = StickerReply(value.caption or self.sticker.caption, value.fallback,
@@ -229,6 +234,10 @@ class TurnBridge:
         return Response(event_stream(self.llm.model, reply), media_type="text/event-stream")
 
     async def __call__(self, scope, receive, send):
+        with case_context(round_id=self.context.round_id):
+            return await self._request(scope, receive, send)
+
+    async def _request(self, scope, receive, send):
         request = Request(scope, receive)
         auth = request.headers.get("x-api-key") or request.headers.get("authorization", "").removeprefix("Bearer ")
         if not self.active or not hmac.compare_digest(auth.encode(), self.key.encode()):

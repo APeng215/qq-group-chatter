@@ -134,6 +134,38 @@ class Mailbox:
             db.execute("UPDATE jobs SET notified=1 WHERE id=?", (key,))
 
 
+def observe_rpc(request, response, path=Path("logs/observability.sqlite3")):
+    # The SSH endpoint runs as a standalone stdlib-only process, outside the bot.
+    # Its success and stdout must be independent of the presence of telemetry.
+    try:
+        from datetime import datetime, timezone, timedelta
+        from contextlib import closing
+        if not path.is_file():
+            return
+        now = time.time()
+        op = request["op"]
+        if op not in {"claim", "release", "stage", "published", "rejected", "renew", "prepare",
+                      "sent", "deployed", "reverted", "failed", "conflict", "changed"}:
+            return
+        key = response.get("id") if op == "claim" else request.get("id")
+        event = "worker_poll" if op == "claim" else "rsi_step"
+        fields = dict(ts=datetime.fromtimestamp(now, timezone(timedelta(hours=8))).isoformat(),
+                      event=event, action=op)
+        if key is not None:
+            if not re.fullmatch("[a-f0-9]{64}", key):
+                return
+            fields["job_id"] = key
+        if re.fullmatch("[a-f0-9]{40}", request.get("revision", "")):
+            fields["candidate"] = request["revision"]
+        bad = int(op in {"failed", "rejected", "conflict", "reverted", "changed", "release"})
+        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=rw", uri=True, timeout=.1)) as db:
+            db.execute("INSERT INTO events(t,event,job_id,bad,data) VALUES(?,?,?,?,?)",
+                       (now, event, key, bad, json.dumps(fields)))
+            db.commit()
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     import sys
     request = json.loads(sys.stdin.buffer.read())
@@ -141,4 +173,6 @@ if __name__ == "__main__":
     if request["op"] == "claim" and not (directory / "jobs.sqlite3").exists():
         print("{}")
     else:
-        print(json.dumps(Mailbox(directory).exchange(request)))
+        response = Mailbox(directory).exchange(request)
+        observe_rpc(request, response)
+        print(json.dumps(response))

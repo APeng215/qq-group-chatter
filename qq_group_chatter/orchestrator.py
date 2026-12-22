@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from time import time
+from time import time, perf_counter
 from dataclasses import replace
 from uuid import uuid4
 from collections.abc import Awaitable, Callable
@@ -165,13 +165,16 @@ class ChatOrchestrator:
         ):
             try:
                 await self.record_user_message(context=context, user_message=content, attachments=attachments)
+                started = perf_counter()
                 short_term_messages = await self._short_term_memory.get_recent(
                     context.conversation_id,
                     limit=self._short_term_limit,
                 )
+                log_event("memory_read", component="short", count=len(short_term_messages), duration_ms=(perf_counter()-started)*1000)
                 image_snapshot = (self._image_service.snapshot(short_term_messages, context)
                                   if self._image_service is not None else None)
                 image_kwargs = ({"image_snapshot": image_snapshot} if image_snapshot is not None else {})
+                started = perf_counter()
                 memory_warning = None
                 try:
                     long_term_memory = await self._long_term_memory.search(content, context)
@@ -186,10 +189,15 @@ class ChatOrchestrator:
                         user_memories=[],
                         conversation_memories=[],
                     )
+                log_event("memory_read", component="long", result="error" if memory_warning else "ok",
+                          duration_ms=(perf_counter()-started)*1000)
+                started = perf_counter()
                 conversation_archive = await self._search_conversation_archive(
                     content,
                     context,
                 )
+                log_event("memory_read", component="archive", count=len(conversation_archive),
+                          duration_ms=(perf_counter()-started)*1000)
                 log_event("context_ready", short_term=len(short_term_messages), archive=len(conversation_archive),
                           user_memories=len(long_term_memory.user_memories),
                           conversation_memories=len(long_term_memory.conversation_memories),

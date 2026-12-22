@@ -111,6 +111,7 @@ class DeepSeekChatLLM:
             result = ToolModelResponse(_message_value(message, "content") or "", calls,
                 _message_value(message, "reasoning_content"), getattr(choice, "finish_reason", None) or
                 raw_response.get("choices", [{}])[0].get("finish_reason"), trace_id, _response_usage(response))
+            _completed(self.model, "chat_agent", trace_id, start, result.usage, len(pictures))
             if trace_id:
                 self.trace_store.record_success(trace_id=trace_id, response_text=result.content,
                     raw_response=raw_response,
@@ -118,6 +119,7 @@ class DeepSeekChatLLM:
                     duration_ms=(time.perf_counter()-start)*1000)
             return result
         except BaseException as exc:
+            _failed(self.model, trace_id, start, exc)
             if trace_id:
                 self.trace_store.record_error(trace_id=trace_id, error=exc,
                     duration_ms=(time.perf_counter()-start)*1000)
@@ -204,6 +206,7 @@ class DeepSeekChatLLM:
         try:
             response = await self.client.chat.completions.create(**params)
         except Exception as exc:
+            _failed(self.model, trace_id, start, exc)
             if self.trace_store is not None and trace_id is not None:
                 self.trace_store.record_error(
                     trace_id=trace_id,
@@ -212,6 +215,8 @@ class DeepSeekChatLLM:
                 )
             raise
 
+        _completed(self.model, (trace_context or {}).get("component"), trace_id, start,
+                   _response_usage(response), len(image_snapshot.outbound_images) if image_snapshot else 0)
         message = response.choices[0].message
         content = _message_value(message, "content") or ""
         reasoning_content = _message_value(message, "reasoning_content")
@@ -228,6 +233,21 @@ class DeepSeekChatLLM:
         # concurrent calls may have started while it was in flight.
         self.last_trace_id = trace_id
         return content
+
+
+def _completed(model, component, trace_id, start, usage, images):
+    usage = usage or {}
+    details = usage.get("completion_tokens_details")
+    log_event("model_completed", model=model, component=component, trace_id=trace_id,
+              duration_ms=(time.perf_counter()-start)*1000, images=images,
+              prompt_tokens=usage.get("prompt_tokens"), completion_tokens=usage.get("completion_tokens"),
+              cached=usage.get("prompt_cache_hit_tokens"),
+              reasoning=details.get("reasoning_tokens") if isinstance(details, dict) else None)
+
+
+def _failed(model, trace_id, start, exc):
+    log_event("model_failed", model=model, trace_id=trace_id, error_type=type(exc).__name__,
+              duration_ms=(time.perf_counter()-start)*1000)
 
 
 def create_deepseek_chat_llm(

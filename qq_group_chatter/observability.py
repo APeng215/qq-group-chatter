@@ -18,6 +18,8 @@ from prometheus_client import Counter, Gauge, Histogram
 
 
 logger = logging.getLogger("qq_group_chatter")
+_ledger = None
+_revision = None
 _run_id = uuid4().hex[:12]
 _context = ContextVar("case_context", default={})
 
@@ -123,6 +125,13 @@ def conversation_log_fields(context: Any) -> dict[str, Any]:
 def log_event(event: str, *, severity=logging.INFO, **fields: Any) -> None:
     payload = {"ts": datetime.now(LOCAL_TIMEZONE).isoformat(timespec="milliseconds"),
                "run_id": _run_id, "event": event, **_context.get(), **fields}
+    if _revision:
+        payload["revision"] = _revision
+    if _ledger is not None:
+        try:
+            _ledger.submit(payload)
+        except Exception:
+            pass  # Observation must not change the business result.
     logger.log(severity, json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=lambda _: "[REDACTED]"),
                extra={"case_event": True})
 

@@ -110,6 +110,8 @@
 
 ## 可观测性
 
+- 控制台、轮次追踪、主机采样与性能边界见 [可观测性维护](docs/observability.md)。
+
 - 可观测性在 `qq_group_chatter/observability.py`。
 - 保持结构化日志和 Prometheus 风格指标：消息处理数量/结果、端到端回复耗时、chat agent / memory planner LLM 耗时、Mem0 search/add 耗时、长期记忆队列长度、候选 add/skip/error、duplicate skip、stage + error_type 错误计数。
 - 不要在日志中输出原始 QQ 号、API key 或敏感消息内容。

@@ -1,6 +1,7 @@
 import nonebot
 from nonebot.adapters.onebot.v11 import Adapter as OneBotV11Adapter, Bot
 
+from qq_group_chatter import health_monitor
 from qq_group_chatter.agent.tools import setting
 from qq_group_chatter.app import create_default_application
 from qq_group_chatter.logging_config import configure_runtime_logging
@@ -23,6 +24,7 @@ nonebot.load_plugin("qq_group_chatter.plugins.chat")
 
 from qq_group_chatter.plugins.chat import setup_orchestrator
 
+monitor = None
 application = create_default_application()
 install_local_reply_handler(application.orchestrator.get_message)
 setup_orchestrator(application.orchestrator)
@@ -31,7 +33,14 @@ setup_memory_dashboard(driver, application)
 
 @driver.on_startup
 async def start_services() -> None:
-    await application.start()
+    global monitor
+    monitor = await health_monitor.start(nonebot.get_bots, application, transport)
+    try:
+        await application.start()
+    except BaseException as exc:
+        log_event("startup_failed", error_type=type(exc).__name__)
+        await health_monitor.stop(monitor)
+        raise
     log_event("application_started")
 
 
@@ -48,8 +57,11 @@ async def disconnected(bot: Bot) -> None:
 @driver.on_shutdown
 async def stop_services() -> None:
     log_event("application_stopping")
-    await application.stop()
-    log_event("application_stopped")
+    try:
+        await application.stop()
+        log_event("application_stopped")
+    finally:
+        await health_monitor.stop(monitor)
 
 
 if __name__ == "__main__":

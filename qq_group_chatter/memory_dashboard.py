@@ -19,6 +19,10 @@ def setup_memory_dashboard(driver: Any, application: Any) -> None:
     from nonebot.drivers import HTTPServerSetup
     from starlette.staticfiles import StaticFiles
 
+    driver.setup_http_server(HTTPServerSetup(
+        path=URL("/api/observability"), method="GET", name="qq_group_chatter_observability",
+        handle_func=lambda request: observability_api(request.url.query)))
+
     driver.server_app.mount(
         "/console-assets", StaticFiles(directory=str(CONSOLE_DIR), check_dir=False),
         name="qq_group_chatter_console_assets",
@@ -372,3 +376,23 @@ def _memory_history(mem0: Any, memory_id: str) -> list[dict[str, Any]]:
     if isinstance(raw, list):
         return [dict(item) if isinstance(item, dict) else {"value": item} for item in raw]
     return [{"value": raw}]
+
+async def observability_api(query):
+    from nonebot.drivers import Response
+    from .health_monitor import PATH
+    from .telemetry import api_read
+    import sqlite3
+
+    try:
+        data = await asyncio.to_thread(api_read, PATH, hours=float(query.get("hours", 24)),
+                                       until=query.get("until"), key=query.get("key", ""),
+                                       failures=query.get("errors") == "1", offset=int(query.get("offset", 0)))
+        status = 200
+        if data is None:
+            status, data = 429, {"error": "并发查询较多，请稍后刷新"}
+    except (TypeError, ValueError, OSError, OverflowError):
+        status, data = 400, {"error": "时间范围或查询标识无效"}
+    except sqlite3.Error:
+        status, data = 503, {"error": "观测数据暂不可用"}
+    return Response(status, headers={"content-type": "application/json; charset=utf-8", "cache-control": "no-store"},
+                    content=json.dumps(data, ensure_ascii=False))

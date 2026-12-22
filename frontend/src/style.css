@@ -51,3 +51,12 @@ figcaption {text-align: center; font-size: 12px; color: #667085;}
   .console-grid {display: block;}.round-list {max-height: none;}.detail-pane {display: none;}.show-detail .round-list {display: none;}
   .show-detail .detail-pane {display: block;}.mobile-back {display: inline-block; margin-bottom: 16px;}
 }
+.ops .ant-tag {margin-inline-end: 0;}
+.ops-bars {height: 100px; display:flex; align-items:end; gap:3px; border-bottom:1px solid #cbd5e1; background:linear-gradient(#f6faff,white);}
+.ops-bars div {position:relative; flex:1; background:#b1d3ff; border-radius:3px 3px 0 0;}
+.ops-bars i {background:#2563eb; position:absolute; inset:auto 0 0;}
+.ops-scale {display:flex; justify-content:space-between; font-size:12px; color:#58677c;}
+.ops-events article {border-left:2px solid #bdd7fd; padding:8px 15px; margin-top:8px; background:white; overflow-wrap:anywhere;}
+.ops-events time,.ops-events span {font-size:12px; color:#53647b;}
+.ops-events strong {display:inline-block; margin-right:10px;}
+.ops input[type=datetime-local] {font:inherit; padding:4px; border:1px solid #bccbe1; border-radius:6px;}

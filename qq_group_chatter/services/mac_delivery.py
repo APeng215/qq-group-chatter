@@ -3,6 +3,7 @@ import asyncio
 import json
 import subprocess
 
+from ..observability import log_event
 from .mac_queue import Mailbox, RESULTS
 from .rsi_draft import Feature, checked_source
 
@@ -26,6 +27,7 @@ class Delivery:
             return "基线已变化，请重新确认。"
         if not self.queue.enqueue(plan, self.live.admin_id, pub.catalog, self.revision):
             return "该版本已处理。"
+        log_event("rsi_enqueued", job_id=plan.digest(), kind=plan.target, index=plan.version)
         return f"RSI v{plan.version} 已入队，Mac 联网后自动执行，完成后会私聊通知。"
 
     async def process(self):
@@ -62,12 +64,14 @@ class Delivery:
                         pub._save(job["baseline"], prev)
                     outcome = "undo"
             self.queue.finish(key, outcome)
+            log_event("rsi_verified", job_id=key, result=outcome)
         row = self.queue.notice(self.live.admin_id)
         if row:
             receipt = await self.live.inbox.deliver(row["bot"], row["owner"],
                 f"RSI v{row['version']} · {RESULTS[row['result']]}")
             if type(receipt) is int:
                 self.queue.delivered(row["id"])
+                log_event("rsi_notified", job_id=row["id"], result=row["result"])
 
     async def loop(self):
         from qq_group_chatter.observability import record_error
