@@ -174,3 +174,56 @@ def test_preview_prefers_current_then_quote_then_newest_history(tmp_path):
         assert [a["message_id"] for a in state["本次实际附图"]] == expected
         assert len(browser.take().outbound_images) == 2
         assert "本次实际附图" not in browser.state(ctx)
+
+
+async def test_preview_and_reread_bind_original_times_to_actual_pixels(tmp_path):
+    service = ImageUnderstandingService(path=tmp_path)
+    msg = paper(service)
+    early = replace(msg, message_id="older", nickname="甲", timestamp=1700000000,
+                    attachments=msg.attachments[:1])
+    later = replace(msg, message_id="later", nickname="乙", timestamp=1700000360,
+                    attachments=msg.attachments[1:2])
+    ctx = replace(context(), message_id="text", timestamp=1700000600)
+    browser = ImageBrowser(service, ctx, [later, early])
+    browser.prime()
+    requests = []
+
+    async def create(**kwargs):
+        requests.append(kwargs["messages"][-1]["content"])
+        return SimpleNamespace(choices=[SimpleNamespace(message={"content": "ok"},
+                                                       finish_reason="stop")], usage=None)
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    llm = DeepSeekChatLLM(api_key="test", client=client)
+    for order in ((2, 1), (1, 2)):
+        if order == (1, 2):
+            await browser.view_images(pages(1, mid="older") + pages(2, mid="later"))
+        await llm.ainvoke_messages([dict(role="user", content="哪个先发？")], tools=[],
+                                   image_snapshot=browser.take())
+        blocks = requests[-1]
+        for i, page in enumerate(order):
+            label, picture = blocks[1+2*i:3+2*i]
+            assert base64.b64decode(picture["image_url"]["url"].split(",")[1]).endswith(
+                f"page-{page}".encode())
+            text = label["text"]
+            assert "历史消息" in text
+            if page == 1:
+                assert "甲" in text and "2023-11-15T06:13:20+08:00" in text and "乙" not in text
+            else:
+                assert "乙" in text and "2023-11-15T06:19:20+08:00" in text and "甲" not in text
+    assert browser.take() is None
+
+
+def test_shared_pixels_keep_both_quote_and_current_send_events(tmp_path):
+    service = ImageUnderstandingService(path=tmp_path)
+    msg = paper(service)
+    current = replace(msg, attachments=msg.attachments[:1])
+    quote = replace(current, message_id="old", timestamp=1699999999, nickname="另一人")
+    ctx = replace(context(), reply_to_message_id="old")
+    browser = ImageBrowser(service, ctx, [quote, current])
+    browser.prime()
+    snap = browser.take()
+    assert len(snap.outbound_images) == 1
+    label = snap.image_labels[1]
+    assert label.index("直接引用") < label.index("当前消息")
+    assert "06:13:19" in label and "06:13:20" in label

@@ -1,10 +1,13 @@
 """Request-local image selection for one chat turn, with a bounded initial preview."""
 from __future__ import annotations
 
+import json
+from datetime import datetime
+
 from qq_group_chatter.agent.tools import AgentTool, ToolRegistry
 from qq_group_chatter.models import ChatMessage, ConversationContext, ImageSnapshot
 from qq_group_chatter.services.image_understanding import ImageUnderstandingService
-from qq_group_chatter.time_utils import format_time_text
+from qq_group_chatter.time_utils import LOCAL_TIMEZONE
 
 
 class ImageBrowser:
@@ -12,7 +15,7 @@ class ImageBrowser:
                  messages: list[ChatMessage]):
         self.service = service
         self.context = context
-        self.messages = {m.message_id: m for m in messages
+        self.messages = {m.message_id: m for m in sorted(messages, key=lambda m: m.timestamp)
                          if m.conversation_id == context.conversation_id and m.message_id
                          and m.role == "user" and m.attachments}
         self.notes: list[str] = []
@@ -57,10 +60,17 @@ class ImageBrowser:
         return registry
 
     @staticmethod
-    def describe(message: ChatMessage) -> dict:
+    def source(message: ChatMessage) -> dict:
+        try:
+            sent = datetime.fromtimestamp(message.timestamp, LOCAL_TIMEZONE) if message.timestamp > 0 else None
+        except (OverflowError, ValueError, OSError):
+            sent = None
         return {"message_id": message.message_id, "sender": message.nickname or message.user_id,
-                "time": format_time_text(message.timestamp),
-                "positions": [a.position for a in message.attachments]}
+                "time": sent.isoformat(timespec="seconds") if sent else "未知"}
+
+    @classmethod
+    def describe(cls, message: ChatMessage) -> dict:
+        return {**cls.source(message), "positions": [a.position for a in message.attachments]}
 
     def state(self, context: ConversationContext) -> dict:
         state = {"本轮阅读笔记": self.notes.copy()} if self.notes else {}
@@ -109,4 +119,23 @@ class ImageBrowser:
 
     def take(self) -> ImageSnapshot | None:
         snapshot, self.pending = self.pending, None
+        if snapshot:
+            # One resource may have been sent in several distinct QQ messages.
+            sources = {}
+            for entry in snapshot.attachments:
+                index = snapshot.sent_index(entry)
+                if index is None:
+                    continue
+                mid = entry["message_id"]
+                msg = self.messages[mid]
+                origin = self.source(msg)
+                origin["position"] = entry["position"]
+                origin["来源"] = ("当前消息" if mid == self.context.message_id else
+                                  "直接引用" if mid == self.context.reply_to_message_id else "历史消息")
+                sources.setdefault(index, {})[(mid, entry["position"])] = origin
+            for index, origins in sources.items():
+                records = sorted(origins.values(), key=lambda item: item["time"])
+                snapshot.image_labels[index] = (
+                    f"图{index} 原消息（time 为北京时间发送时间）"
+                    + json.dumps(records, ensure_ascii=False))
         return snapshot

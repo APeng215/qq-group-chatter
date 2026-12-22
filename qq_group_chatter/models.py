@@ -51,6 +51,9 @@ class ImageSnapshot:
     images: list[VisualImage] = field(default_factory=list)
     attachments: list[dict[str, object]] = field(default_factory=list)
 
+    # Transient chat labels keyed by the actual outbound image index.
+    image_labels: dict[int, str] = field(default_factory=dict)
+
     @property
     def outbound_images(self) -> list[VisualImage]:
         return self.images[:max(0, self.max_images)] if self.enabled else []

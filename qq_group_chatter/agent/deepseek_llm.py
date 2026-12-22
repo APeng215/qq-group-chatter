@@ -72,7 +72,7 @@ class DeepSeekChatLLM:
                 if message["role"] == "user" and isinstance(message.get("content"), str):
                     blocks = [{"type": "text", "text": message["content"]}]
                     for index, picture in enumerate(pictures, 1):
-                        blocks.extend([{ "type": "text", "text": f"图{index}"},
+                        blocks.extend([{"type": "text", "text": image_snapshot.image_labels.get(index, f"图{index}")},
                             {"type": "image_url", "image_url": {"url":
                              f"data:{picture.media_type};base64,{base64.b64encode(picture.data).decode()}", "detail": "auto"}}])
                     message["content"] = blocks
