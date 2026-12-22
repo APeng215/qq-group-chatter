@@ -49,6 +49,15 @@ def unique_fields(pairs):
 
 
 @dataclass(frozen=True)
+class Presentation:
+    brief: str
+    background: str
+    implementation: str
+    impact: str
+    risks: str
+
+
+@dataclass(frozen=True)
 class Proposal:
     id: str
     version: int
@@ -65,6 +74,7 @@ class Proposal:
     target: str = TARGET
     feature: Feature | ProjectPlan | None = None
     baseline: str = ""
+    presentation: Presentation | None = None
 
     def digest(self) -> str:
         data = json.dumps(asdict(self), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -165,7 +175,7 @@ class RSITrial:
         candidates = [p for p in self._current(event.self_id) if p.group == event.group_id]
         return await self._conversation(event, text, candidates)
 
-    async def _conversation(self, event, text, candidates, *, binding=None, bot=None, decision=None):
+    async def _conversation(self, event, text, candidates, *, binding=None, bot=None, decision=None, presentation=None):
         private = event.message_type == "private"
         source = (event.self_id, None if private else event.group_id, event.user_id, event.message_id)
         base, before = self.release.live
@@ -226,7 +236,7 @@ class RSITrial:
             return "这条 RSI 需求已受理。"
         if prior and type(feature) is not type(prior.feature):
             return "变更类型不同，请单独提案。"
-        if feature and prior and prior.feature == feature:
+        if feature and prior and prior.feature == feature and prior.presentation == presentation:
             return "方案没有变化。"
         if not feature and (before == after or (prior and prior.preset == preset)):
             return "欢迎语没有变化。"
@@ -237,12 +247,18 @@ class RSITrial:
         self.seen.add(source)
         self.version += 1
         # Keep arbitrary group text out of private previews and executable data.
-        plan = Proposal(uuid4().hex, self.version, *source,
+        # A revision keeps the original audience, including private-only proposals.
+        audience = prior.group if prior else source[1]
+        plan = Proposal(uuid4().hex, self.version, event.self_id, audience, event.user_id, event.message_id,
                         "开发项目功能" if project else "新增工具草稿" if feature else "调整新成员欢迎语", base, before,
                         preset, after, int(self.clock()) + 900,
                         target="project" if project else DRAFT_TARGET if feature else TARGET, feature=feature,
+                        presentation=presentation,
                         baseline=self.delivery.revision if project else self.publisher.revision if self.publisher else "")
         self.pending[plan.id] = (plan, plan.digest())
+        return await self._deliver(plan)
+
+    async def _deliver(self, plan):
         try:
             mid = await self.inbox.deliver(plan.bot, self.admin_id, self._preview(plan))
         except Exception:
@@ -251,8 +267,8 @@ class RSITrial:
             return f"RSI 模拟方案 v{plan.version} 已生成，未确认私聊送达。"
         if self.publisher:
             return f"RSI 方案 v{plan.version} 已私聊送达，等待确认。"
-        if feature:
-            return f"RSI 模拟方案 v{plan.version} · {feature.description}。已模拟私聊送达，待确认。"
+        if plan.feature:
+            return f"RSI 模拟方案 v{plan.version} · {plan.feature.description}。已模拟私聊送达，待确认。"
         return f"RSI 模拟方案 v{plan.version} 拟将欢迎语改为「{plan.after}」。已模拟私聊送达，待确认。"
 
     def _preview(self, plan):
@@ -279,14 +295,17 @@ class RSITrial:
                    "同意的话，直接引用这条消息告诉我就好。")
 
     def _bind(self, plan, mid):
-        if type(mid) is not int:
+        return self._bind_receipt(self.previews, plan, self.admin_id, mid)
+
+    def _bind_receipt(self, receipts, plan, recipient, mid):
+        if type(mid) is not int or mid == 0:
             return False
-        key = (plan.bot, self.admin_id, mid)
+        key = (plan.bot, recipient, mid)
         # A reused transport ID must never retarget an earlier confirmation.
-        if key in self.previews:
-            self.previews[key] = None
+        if key in receipts:
+            receipts[key] = None
             return False
-        self.previews[key] = (plan.id, plan.version, plan.digest())
+        receipts[key] = (plan.id, plan.version, plan.digest())
         return True
 
     def _current(self, bot_id):
