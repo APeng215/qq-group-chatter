@@ -17,6 +17,8 @@ from qq_group_chatter.plugins.chat import _handle_message_event
 from qq_group_chatter.services.rsi_live import LiveRSI
 from qq_group_chatter.services.rsi_publish import BRANCH, GitCatalog, RUNTIME
 
+NOTE = dict(brief="帮大家算最大值和最小值相差多少。", background="便于比较",
+            implementation="新增计算逻辑", impact="不改变存储", risks="覆盖空输入，失败回退")
 FEATURE = {"name": "span", "description": "计算极差，空数组返回0", "cases": [
     {"input": {"numbers": [6, -4]}, "expected": "10"},
     {"input": {"numbers": []}, "expected": "0"}]}
@@ -31,6 +33,9 @@ def fake_bot():
         if name == "send_private_msg":
             assert params["user_id"] == 101 and params["auto_escape"]
             return {"message_id": 77}
+        if name == "send_group_msg":
+            assert params["group_id"] == 123 and params["auto_escape"]
+            return {"message_id": 78}
         assert name == "get_status"
         return {"online": True, "good": True}
     return SimpleNamespace(self_id="201", call_api=AsyncMock(side_effect=api), send=AsyncMock())
@@ -52,7 +57,7 @@ async def submit(live):
         registry.register(tool)
     ctx = build_group_conversation_context(group_id=123, bot_user_id=201, user_id=303,
           message_id=1, timestamp=1, nickname="member")
-    result = await registry.call("rsi_propose", {"feature": FEATURE}, context=ctx)
+    result = await registry.call("rsi_propose", {"feature": FEATURE, "presentation": NOTE}, context=ctx)
     assert "私聊送达" in result["result"]
     assert "rsi_confirm" not in registry.tools
     return registry

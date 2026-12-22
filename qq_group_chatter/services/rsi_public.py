@@ -22,6 +22,7 @@ PUBLIC = {
         "7c9b049f7389748f3af5ff3577e11e83214aa278",
         "b29bc73668ff0e69b8f6511e16a42fad64b27e5c",
         "bdc67e6d52a22317f3c1cb3e07eac8182db7b9e8",
+        "fc2013253a9c9d6a359d9906f048a9c430e20840",
         "ec0b2c7feedf7c1e6140d6d9179ed2bfaf5c3f9d"
     ],
     "frontend/src/App.tsx": [
@@ -345,6 +346,7 @@ PUBLIC = {
         "0ddc691bd73e1cc05113995978a45b1bf4869603"
     ],
     "qq_group_chatter/plugins/chat.py": [
+        "b6ce4e6cb1a3fc12999dd27ef153154f6165d5e6",
         "f89d3bc8058f5437cf12eb95c2c7a891041f6861",
         "0e32e9810fda5b3f971f7585351f335a9afa6fbc",
         "103dea49cf50c9d9e9471220b8aa052b267235a8",
@@ -377,6 +379,7 @@ PUBLIC = {
         "e315b3aeb87d4e97856afb89731be1a15a8bb888",
         "e66417edba5a24824c46368623920d1a5a564916",
         "eb15c418d74e3310e644a44e800118d9fb1fe9b7",
+        "e3b98560e31885e9ffa5374424cef3ae0d74210c",
         "ed793b994fec3465883f26a8c2a8c978f15cada9",
         "f67edaa02f0a6d419b63686dc4cb09a4912477ed",
         "f884f639a1bbb34fe001ec2328a4fe85c7b1be3d"
@@ -484,6 +487,7 @@ PUBLIC = {
         "694218c802fe84c9c0262629a03219ff1c51b967",
         "abec6980c709c5a47f7b0b019a9468a4badfe8cc",
         "af657e9376cf7bf035eeb4df95be64a9578e79ac",
+        "c41469746db0eb1c8b212b7a0c774187f49278f5",
         "dbfbfff77c18837fb42fb42392fa86e4528ce408",
         "f2f3a510ba22b9b57514140da41a74bfc92ebc97"
     ],
@@ -494,6 +498,7 @@ PUBLIC = {
     ],
     "qq_group_chatter/services/rsi_live.py": [
         "240f5415238b9564cb806461d0286b3fdbecc751",
+        "b2ded18064c3f0accb1171f07ecf0a0a4be66127",
         "907323b81f8d3962be022bbe1ab943f568f4bfed"
     ],
     "qq_group_chatter/services/rsi_publish.py": [

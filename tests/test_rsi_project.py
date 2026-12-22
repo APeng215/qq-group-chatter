@@ -10,7 +10,7 @@ from qq_group_chatter.services import mac_rollout
 from qq_group_chatter.services.mac_delivery import Delivery
 from qq_group_chatter.services.mac_project import SELECT, PATCH, REVIEW, Reject, apply, git, worktree
 from qq_group_chatter.services.mac_worker import Worker, Releases
-from test_rsi_publish import live, reply
+from test_rsi_publish import live, reply, NOTE
 
 SPEC = {"name": "时长", "description": "增加时长格式化逻辑", "acceptance": ["60 秒返回一分钟"]}
 MODULE = "qq_group_chatter/duration.py"
@@ -39,9 +39,9 @@ async def enqueue(live, repo):
         registry.register(tool)
     ctx = build_group_conversation_context(group_id=123, bot_user_id=201, user_id=303,
           message_id=1, timestamp=1, nickname="member")
-    result = await registry.call("rsi_project", {"project": SPEC}, context=ctx)
+    result = await registry.call("rsi_project", {"project": SPEC, "presentation": dict(NOTE, brief="帮大家把秒数换算成分钟")}, context=ctx)
     assert "私聊送达" in result["result"]
-    preview = live.provider("201").call_api.await_args.kwargs["message"]
+    preview = live.provider("201").call_api.await_args_list[0].kwargs["message"]
     assert "公开推送" in preview and SPEC["acceptance"][0] in preview
     assert not await reply(live, uid=333)
     live.model.ainvoke.side_effect = map(json.dumps, [{}, {"confirm": True}, {"confirm": True}])
