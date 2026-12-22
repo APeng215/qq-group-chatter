@@ -153,7 +153,11 @@ class TurnBridge:
                 value = StickerReply(value.caption or self.sticker.caption, value.fallback,
                                      self.sticker.pictures + value.pictures)
             self.sticker = value
-            value = {"本轮累计待发表情数": len(value.pictures), "已选好，无需重复选择": True}
+            from qq_group_chatter.models import WebPicture
+            photos = sum(isinstance(load, WebPicture) for load in value.pictures)
+            value = {"本轮累计待发表情数": len(value.pictures) - photos, "已选好，无需重复选择": True}
+            if photos:
+                value["本轮累计待发图片数"] = photos
         output = json.dumps(value, ensure_ascii=False, default=str)
         if self.allowed[name].cacheable:
             self.cache[key] = output

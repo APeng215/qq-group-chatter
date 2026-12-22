@@ -277,6 +277,14 @@ class LongTermMemoryIngestionJob:
 
 
 @dataclass(frozen=True)
+class WebPicture:
+    data: bytes = field(repr=False)
+
+    def __call__(self) -> bytes:
+        return self.data
+
+
+@dataclass(frozen=True)
 class StickerReply:
     caption: str
     fallback: str

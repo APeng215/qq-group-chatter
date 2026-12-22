@@ -56,7 +56,8 @@ def public_connection(address, timeout=8, source_address=None):
     addresses = socket.getaddrinfo(*address, type=socket.SOCK_STREAM)
     if not addresses:
         raise ImageReadError("dns_failed")
-    if any(not ipaddress.ip_address(item[4][0]).is_global for item in addresses):
+    if any(not ip.is_global or ip.is_multicast or getattr(ip, "is_site_local", False)
+           for ip in (ipaddress.ip_address(item[4][0]) for item in addresses)):
         raise ImageReadError("private_address")
     last_error = None
     for family, kind, proto, _, resolved in addresses:
@@ -69,6 +70,53 @@ def public_connection(address, timeout=8, source_address=None):
             connection.close()
             last_error = exc
     raise last_error or ImageReadError("connect_failed")
+
+
+def read_public(url: str, timeout: float, max_bytes: int, headers: dict, *, web=False):
+    """GET with per-hop validation, DNS pinning, and a shared deadline."""
+    deadline = time.monotonic() + timeout
+    for _ in range(6):
+        validate_public_url(url)
+        parsed = urlsplit(url)
+        if web and (parsed.port not in (None, 80, 443) or "@" in parsed.netloc or "\\" in url):
+            raise ImageReadError("invalid_url")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError()
+        connection_type = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+        connection = connection_type(parsed.hostname, parsed.port, timeout=remaining)
+        connection._create_connection = public_connection
+        try:
+            target = parsed.path or "/"
+            if parsed.query:
+                target += "?" + parsed.query
+            connection.request("GET", target, headers=headers)
+            response = connection.getresponse()
+            if response.status in {301, 302, 303, 307, 308}:
+                url = urljoin(url, response.getheader("Location", ""))
+                continue
+            if response.status != 200:
+                raise ImageReadError("http_error")
+            length = response.getheader("Content-Length")
+            if length and int(length) > max_bytes:
+                raise ImageReadError("too_large")
+            data = bytearray()
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError()
+                if connection.sock:
+                    connection.sock.settimeout(remaining)
+                chunk = response.read1(65536)
+                if not chunk:
+                    break
+                data.extend(chunk)
+                if len(data) > max_bytes:
+                    raise ImageReadError("too_large")
+            return url, {k.lower(): v for k, v in response.getheaders()} if web else {}, bytes(data)
+        finally:
+            connection.close()
+    raise ImageReadError("too_many_redirects")
 
 
 class ImageUnderstandingService:
@@ -121,47 +169,7 @@ class ImageUnderstandingService:
         return await asyncio.to_thread(self._download_sync, url)
 
     def _download_sync(self, url: str) -> bytes:
-        deadline = time.monotonic() + self.timeout
-        for _ in range(6):
-            validate_public_url(url)
-            parsed = urlsplit(url)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError()
-            connection_type = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
-            connection = connection_type(parsed.hostname, parsed.port, timeout=remaining)
-            connection._create_connection = public_connection
-            try:
-                target = parsed.path or "/"
-                if parsed.query:
-                    target += "?" + parsed.query
-                connection.request("GET", target, headers={"Accept": "image/*"})
-                response = connection.getresponse()
-                if response.status in {301, 302, 303, 307, 308}:
-                    url = urljoin(url, response.getheader("Location", ""))
-                    continue
-                if response.status != 200:
-                    raise ImageReadError("http_error")
-                length = response.getheader("Content-Length")
-                if length and int(length) > self.max_bytes:
-                    raise ImageReadError("too_large")
-                data = bytearray()
-                while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise TimeoutError()
-                    if connection.sock:
-                        connection.sock.settimeout(remaining)
-                    chunk = response.read1(65536)
-                    if not chunk:
-                        break
-                    data.extend(chunk)
-                    if len(data) > self.max_bytes:
-                        raise ImageReadError("too_large")
-                return bytes(data)
-            finally:
-                connection.close()
-        raise ImageReadError("too_many_redirects")
+        return read_public(url, self.timeout, self.max_bytes, {"Accept": "image/*"})[2]
 
     async def prepare(self, attachments: list[ImageAttachment]) -> list[ImageAttachment]:
         async def read(attachment: ImageAttachment, index: int):
