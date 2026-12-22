@@ -555,7 +555,7 @@ PUBLIC = {
     "qq_group_chatter/token_usage.py": [
         "6196bfaac55c6c6e35dadc55b14a04ee0f2d38db",
         "6450a8093a3b0222421f505ed7a4896d692b756d"
-    ]
+    ],
     "docs/web-pictures.md": [
         "eb46536ca97d6c9deacad12fff66b5806241da40",
     ],
