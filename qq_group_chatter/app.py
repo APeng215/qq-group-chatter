@@ -318,6 +318,8 @@ def create_default_application(
     web_search = None
     tools = ToolRegistry()
     tools.register(group_keywords.tool())
+    from qq_group_chatter.services.rsi_source import project_source_tool
+    tools.register(project_source_tool())
     for tool in GroupTools().tools():
         tools.register(tool)
     if _read_bool("WEB_SEARCH_ENABLED", True):

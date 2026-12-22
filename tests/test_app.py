@@ -101,6 +101,7 @@ def test_default_application_registers_deepseek_search_tools(monkeypatch):
             "group_honors", "group_essences"} <= set(application.tools.tools)
     assert {"weishu_roster", "weishu_summon"} <= set(application.tools.tools)
     assert "scheduled_task" in application.tools.tools
+    assert "project_source" in application.tools.tools
     assert application.scheduled_tasks is not None
     assert "group_keywords" in application.tools.tools
     assert application.orchestrator._chat_agent.tools is application.tools
