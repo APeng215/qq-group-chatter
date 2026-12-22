@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from qq_group_chatter.models import build_private_conversation_context
 from qq_group_chatter.models import (
     ChatMessage,
@@ -671,9 +673,7 @@ async def test_ingestion_calls_planner_once_and_adds_operation_asynchronously():
         }
     ]
     assert mem0.search_calls == []
-    assert mem0.get_all_calls == [
-        {"filters": {"user_id": GROUP_USER_MEMORY_ID}, "top_k": 1000}
-    ]
+    assert mem0.get_all_calls == []
 
 
 async def test_ingestion_passes_short_term_messages_to_planner():
@@ -1074,7 +1074,7 @@ async def test_ingestion_updates_global_user_memory():
     assert mem0.update_calls[0]["memory_id"] == "mem-global-user-1"
     assert mem0.update_calls[0]["data"] == "小明已经大学毕业"
     assert mem0.update_calls[0]["metadata"]["target_user_id"] == "654321"
-    assert mem0.get_all_calls[0]["filters"] == {"user_id": "qq_user:qq_group:888888:654321"}
+    assert mem0.get_all_calls == []
 
 
 async def test_ingestion_deletes_global_conversation_memory():
@@ -1207,7 +1207,7 @@ async def test_ingestion_adds_other_person_memory_to_target_user_owner():
     assert mem0.add_calls[0]["metadata"]["source_nickname"] == "阿咳"
     assert mem0.add_calls[0]["metadata"]["target_user_id"] == "654321"
     assert mem0.add_calls[0]["metadata"]["target_nickname"] == "小明"
-    assert mem0.get_all_calls[0]["filters"] == {"user_id": "qq_user:qq_group:888888:654321"}
+    assert mem0.get_all_calls == []
 
 
 async def test_ingestion_skips_user_operation_for_unknown_target_user():
@@ -1686,7 +1686,7 @@ async def test_ingestion_skips_sensitive_operations_before_mem0_write():
     assert mem0.update_calls == []
 
 
-async def test_ingestion_skips_invalid_operations_without_consuming_write_limit():
+async def test_ingestion_skips_invalid_operations_before_persisting_valid_facts():
     mem0 = FakeMem0Client()
     planner = FakePlanner(
         [
@@ -1716,7 +1716,7 @@ async def test_ingestion_skips_invalid_operations_without_consuming_write_limit(
             ),
         ]
     )
-    service = LongTermMemoryService(mem0_client=mem0, planner=planner, max_operations_per_message=2)
+    service = LongTermMemoryService(mem0_client=mem0, planner=planner)
     await service.start()
 
     await service.enqueue_ingestion(
@@ -1845,146 +1845,43 @@ async def test_planner_errors_do_not_write_memories(monkeypatch):
     assert recorded_errors == [{"stage": "long_term_memory_planner", "exc": error}]
 
 
-async def test_prunes_least_recently_used_memories_when_scope_exceeds_limit():
+@pytest.mark.parametrize(
+    ("scope", "owner"),
+    [("user", GROUP_USER_MEMORY_ID), ("conversation", "qq_conversation:qq_group:888888")],
+)
+async def test_ingestion_keeps_all_writes_and_never_evicts_old_records(scope, owner):
     mem0 = FakeMem0Client()
-    mem0.get_all_results = {
-        GROUP_USER_MEMORY_ID: {
-            "results": [
-                {
-                    "id": "old-but-recalled",
-                    "memory": "很早创建但最近召回的记忆",
-                    "metadata": {"created_at": 1.0, "last_recalled_at": 100.0},
-                },
-                {
-                    "id": "never-used",
-                    "memory": "较新但从未再次使用的记忆",
-                    "metadata": {"created_at": 2.0},
-                },
-                {
-                    "id": "recently-updated",
-                    "memory": "最近更新的记忆",
-                    "metadata": {"created_at": 3.0, "last_seen_at": 90.0},
-                },
-            ]
-        }
+    mem0.get_all_results[owner] = {
+        "results": [
+            {"id": f"old-{i}", "memory": f"旧记忆{i}", "metadata": {"created_at": i}}
+            for i in range(60)
+        ]
     }
+    facts = ["偏好中文交流", "周末组织读书会", "喜欢讨论天文学", "习惯使用北京时间"]
     planner = FakePlanner(
         [
             LongTermMemoryOperation(
                 action="add",
-                scope="user",
+                scope=scope,
                 target_id=None,
-                content="新增记忆",
+                content=fact,
                 kind="other",
                 confidence=0.92,
             )
+            for fact in facts
         ]
     )
-    service = LongTermMemoryService(
-        mem0_client=mem0,
-        planner=planner,
-        max_records_per_scope=2,
-    )
+    service = LongTermMemoryService(mem0_client=mem0, planner=planner)
     await service.start()
-
     await service.enqueue_ingestion(
-        LongTermMemoryIngestionJob(context=context(), user_message="记住这个")
+        LongTermMemoryIngestionJob(context=context(), user_message="，".join(facts))
     )
     await asyncio.wait_for(service.join(), timeout=1)
     await service.stop()
 
-    assert mem0.delete_calls == [{"memory_id": "never-used"}]
-
-
-async def test_prune_uses_recall_time_before_seen_and_created_time():
-    mem0 = FakeMem0Client()
-    mem0.get_all_results = {
-        GROUP_USER_MEMORY_ID: {
-            "results": [
-                {
-                    "id": "older-recalled",
-                    "memory": "被召回过的旧记忆",
-                    "metadata": {"created_at": 1.0, "last_recalled_at": 30.0},
-                },
-                {
-                    "id": "newer-seen",
-                    "memory": "较新但只更新过的记忆",
-                    "metadata": {"created_at": 20.0, "last_seen_at": 20.0},
-                },
-                {
-                    "id": "newest-created",
-                    "memory": "最新创建但没使用过的记忆",
-                    "metadata": {"created_at": 40.0},
-                },
-            ]
-        }
-    }
-    planner = FakePlanner(
-        [
-            LongTermMemoryOperation(
-                action="add",
-                scope="user",
-                target_id=None,
-                content="新增记忆",
-                kind="other",
-                confidence=0.92,
-            )
-        ]
-    )
-    service = LongTermMemoryService(
-        mem0_client=mem0,
-        planner=planner,
-        max_records_per_scope=2,
-    )
-    await service.start()
-
-    await service.enqueue_ingestion(
-        LongTermMemoryIngestionJob(context=context(), user_message="记住这个")
-    )
-    await asyncio.wait_for(service.join(), timeout=1)
-    await service.stop()
-
-    assert mem0.delete_calls == [{"memory_id": "newer-seen"}]
-
-
-async def test_does_not_prune_when_scope_is_within_limit():
-    mem0 = FakeMem0Client()
-    mem0.get_all_results = {
-        GROUP_USER_MEMORY_ID: {
-            "results": [
-                {
-                    "id": "memory-1",
-                    "memory": "已有记忆",
-                    "metadata": {"created_at": 1.0},
-                }
-            ]
-        }
-    }
-    planner = FakePlanner(
-        [
-            LongTermMemoryOperation(
-                action="add",
-                scope="user",
-                target_id=None,
-                content="新增记忆",
-                kind="other",
-                confidence=0.92,
-            )
-        ]
-    )
-    service = LongTermMemoryService(
-        mem0_client=mem0,
-        planner=planner,
-        max_records_per_scope=2,
-    )
-    await service.start()
-
-    await service.enqueue_ingestion(
-        LongTermMemoryIngestionJob(context=context(), user_message="记住这个")
-    )
-    await asyncio.wait_for(service.join(), timeout=1)
-    await service.stop()
-
+    assert [call["messages"][0]["content"] for call in mem0.add_calls] == facts
+    assert all(call["user_id"] == owner for call in mem0.add_calls)
+    assert mem0.get_all_calls == []
     assert mem0.delete_calls == []
 
 

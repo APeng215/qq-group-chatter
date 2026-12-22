@@ -55,12 +55,10 @@ class LongTermMemoryPlanner:
         *,
         llm: Any | None = None,
         min_confidence: float = 0.8,
-        max_writable_operations: int = 2,
         max_usage_updates: int = 5,
     ):
         self._llm = llm
         self._min_confidence = min_confidence
-        self._max_writable_operations = max_writable_operations
         self._max_usage_updates = max_usage_updates
 
     async def plan(
@@ -204,7 +202,6 @@ class LongTermMemoryPlanner:
             [*user_memories, *_records_for_scope(global_memories, "user")]
         )
         operations: list[LongTermMemoryOperation] = []
-        writable_count = 0
         for item in items:
             operation = _parse_operation(
                 item,
@@ -215,10 +212,6 @@ class LongTermMemoryPlanner:
             )
             if operation is None:
                 continue
-            if operation.action in {"add", "update", "delete"}:
-                if writable_count >= self._max_writable_operations:
-                    continue
-                writable_count += 1
             operations.append(operation)
         usage_updates = _parse_usage_updates(
             data.get("usage_updates"),

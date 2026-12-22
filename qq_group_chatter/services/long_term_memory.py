@@ -61,8 +61,6 @@ class LongTermMemoryService:
         planner: LongTermMemoryPlanner,
         min_confidence: float = 0.8,
         duplicate_threshold: float = 0.88,
-        max_operations_per_message: int = 2,
-        max_records_per_scope: int = 50,
         top_k: int = 10,
         candidate_k: int = 30,
         semantic_weight: float = 0.85,
@@ -73,8 +71,6 @@ class LongTermMemoryService:
         self._planner = planner
         self._min_confidence = min_confidence
         self._duplicate_threshold = duplicate_threshold
-        self._max_operations_per_message = max_operations_per_message
-        self._max_records_per_scope = max_records_per_scope
         self._top_k = max(1, int(top_k))
         self._candidate_k = max(self._top_k, int(candidate_k))
         self._semantic_weight = float(semantic_weight)
@@ -227,7 +223,6 @@ class LongTermMemoryService:
                 impact="刚刚这条消息可能没能写入长期记忆。",
             )
 
-        writable_count = 0
         first_notice = None
         known_records = LongTermMemoryBundle(
             user_memories=list(existing_memories.user_memories),
@@ -242,10 +237,6 @@ class LongTermMemoryService:
                 notice = await self._ingest_operation(operation, job, known_records)
                 first_notice = first_notice or notice
                 continue
-            if operation.action in {"add", "update", "delete"}:
-                if writable_count >= self._max_operations_per_message:
-                    continue
-                writable_count += 1
             ingested = await self._ingest_operation(operation, job, known_records)
             if isinstance(ingested, ErrorNoticeContext):
                 first_notice = first_notice or ingested
@@ -332,9 +323,6 @@ class LongTermMemoryService:
                 notice = await self._update_memory(target_record, operation.content, operation, job)
                 if notice is not None:
                     return notice
-                prune_notice = await self._prune_old_memories(target_id, operation.scope)
-                if prune_notice is not None:
-                    return prune_notice
             else:
                 self._candidate_result(operation, "validation_skip")
             return None
@@ -342,9 +330,6 @@ class LongTermMemoryService:
         notice = await self._add_memory(operation.content, target_id, operation, job)
         if notice is not None:
             return notice
-        prune_notice = await self._prune_old_memories(target_id, operation.scope)
-        if prune_notice is not None:
-            return prune_notice
         return LongTermMemoryRecord(
             id=None,
             content=operation.content,
@@ -458,31 +443,6 @@ class LongTermMemoryService:
                 )
             except Exception as exc:
                 record_error("mem0_usage_update", exc)
-
-    async def _prune_old_memories(self, target_id: str, scope: str) -> ErrorNoticeContext | None:
-        if self._max_records_per_scope <= 0:
-            return None
-        try:
-            raw = await asyncio.to_thread(
-                self._mem0.get_all,
-                filters={"user_id": target_id},
-                top_k=1000,
-            )
-            records = normalize_mem0_records(raw)
-        except Exception as exc:
-            record_error("mem0_get_all", exc)
-            return _visible_memory_error("mem0_get_all", exc)
-
-        overflow = len(records) - self._max_records_per_scope
-        if overflow <= 0:
-            return None
-        sorted_records = sorted(records, key=_record_prune_time)
-        for record in sorted_records[:overflow]:
-            if record.id is not None:
-                notice = await self._delete_memory(record.id, scope)
-                if notice is not None:
-                    return notice
-        return None
 
     async def _search_scope(
         self,
@@ -1000,16 +960,6 @@ def _record_created_at(record: LongTermMemoryRecord) -> float:
         return float(value)
     except (TypeError, ValueError):
         return float("-inf")
-
-
-def _record_prune_time(record: LongTermMemoryRecord) -> float:
-    for key in ("last_recalled_at", "last_seen_at", "source_created_at", "created_at"):
-        value = record.metadata.get(key)
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            continue
-    return float("-inf")
 
 
 def _record_memory_time(record: LongTermMemoryRecord) -> float:

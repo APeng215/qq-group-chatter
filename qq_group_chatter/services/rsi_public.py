@@ -418,6 +418,7 @@ PUBLIC = {
         "ea57f62b14d951d70e6e73601cedcb08c28bb8f1"
     ],
     "qq_group_chatter/services/long_term_memory.py": [
+        "1ce8c3c3f3cddbdd6d7e65dc373aa39b677b3102",
         "0d39f103c4fc34c0b52ddcf9f79540bde1064053",
         "2b7fd3d75f7dfc49e4765beb873056ac13e12222",
         "45b5940d66d87e488dadc95655e9b25ed1950b8b",
@@ -438,6 +439,7 @@ PUBLIC = {
         "f478a24a53872ca3f865e9dfb1db54d4c5f74c3c"
     ],
     "qq_group_chatter/services/long_term_memory_planner.py": [
+        "4cdbc8398553e98191fd30791d7101ee5d051d4b",
         "0060a71453b8000437529e30f03d39515290cf7d",
         "09cc52a948f9ff9d6403d7016c18a59fc29549bf",
         "19a8bd6649bf9d5e12f53120a60ac102417714f5",
