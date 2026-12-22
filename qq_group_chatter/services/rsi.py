@@ -9,7 +9,7 @@ from types import MappingProxyType
 from uuid import uuid4
 
 from .rsi_workspace import implement
-from .rsi_draft import AUTHOR_PROMPT, DRAFT_TARGET, PLAN_PROMPT, Draft, Feature, build_draft
+from .rsi_draft import AUTHOR_PROMPT, DRAFT_TARGET, PLAN_PROMPT, Draft, Feature, ProjectPlan, build_draft
 
 
 COPY = MappingProxyType({
@@ -63,7 +63,7 @@ class Proposal:
     after: str
     expires: int
     target: str = TARGET
-    feature: Feature | None = None
+    feature: Feature | ProjectPlan | None = None
     baseline: str = ""
 
     def digest(self) -> str:
@@ -198,9 +198,15 @@ class RSITrial:
             return "没有执行这条 RSI 方案。" if binding else None
         fields = set(choice) - {"revise"}
         feature = None
-        if self.publisher and fields != {"feature"}:
+        project = self.delivery is not None and fields == {"project"}
+        if self.publisher and fields != {"feature"} and not project:
             return "没有执行变更。"
-        if fields == {"feature"}:
+        if project:
+            feature = ProjectPlan.parse(choice["project"])
+            if not feature:
+                return "请补充具体方案和可验证的验收条件。"
+            preset = ""
+        elif fields == {"feature"}:
             feature = Feature.parse(choice["feature"])
             if feature is None:
                 return "新功能方案缺少有效的行为说明或验收示例。"
@@ -218,7 +224,7 @@ class RSITrial:
             return None
         if source in self.seen:
             return "这条 RSI 需求已受理。"
-        if prior and bool(feature) != bool(prior.feature):
+        if prior and type(feature) is not type(prior.feature):
             return "变更类型不同，请单独提案。"
         if feature and prior and prior.feature == feature:
             return "方案没有变化。"
@@ -232,10 +238,10 @@ class RSITrial:
         self.version += 1
         # Keep arbitrary group text out of private previews and executable data.
         plan = Proposal(uuid4().hex, self.version, *source,
-                        "新增工具草稿" if feature else "调整新成员欢迎语", base, before,
+                        "开发项目功能" if project else "新增工具草稿" if feature else "调整新成员欢迎语", base, before,
                         preset, after, int(self.clock()) + 900,
-                        target=DRAFT_TARGET if feature else TARGET, feature=feature,
-                        baseline=self.publisher.revision if self.publisher else "")
+                        target="project" if project else DRAFT_TARGET if feature else TARGET, feature=feature,
+                        baseline=self.delivery.revision if project else self.publisher.revision if self.publisher else "")
         self.pending[plan.id] = (plan, plan.digest())
         try:
             mid = await self.inbox.deliver(plan.bot, self.admin_id, self._preview(plan))
@@ -250,6 +256,10 @@ class RSITrial:
         return f"RSI 模拟方案 v{plan.version} 拟将欢迎语改为「{plan.after}」。已模拟私聊送达，待确认。"
 
     def _preview(self, plan):
+        if plan.target == "project":
+            return (f"RSI 项目开发 v{plan.version} · 基线 {plan.baseline[:10]} · {plan.digest()[:12]}\n"
+                    f"{plan.after}\n确认后 Mac Codex 将修改神奈源码、测试、公开推送本次补丁并重启神奈生效。"
+                    "请核对不含隐私信息。15 分钟内引用本条明确同意，仅生效一次。")
         if self.publisher:
             previous = self.publisher.catalog.get(plan.feature.name)
             action = "更新" if previous else "新增"
@@ -319,7 +329,7 @@ class RSITrial:
                 or (plan.base, plan.before) != self.release.live):
             return "RSI 方案或基线已变化，请重新提案。"
         if self.delivery:
-            if plan.target != DRAFT_TARGET or not plan.feature:
+            if plan.target not in (DRAFT_TARGET, "project") or not plan.feature:
                 return "不支持该变更。"
             answer = self.delivery.enqueue(plan)
             del self.pending[key]

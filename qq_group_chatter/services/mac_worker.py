@@ -23,25 +23,29 @@ SCHEMA = {"type": "object", "properties": {"source": {"type": "string"}},
           "required": ["source"], "additionalProperties": False}
 
 
-def exchange(request):
+def exchange(request, *, deploy=False):
     # The command never contains any user input or job field.
     args = ["/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-            "-o", "ConnectTimeout=8", "-o", "ClearAllForwardings=yes", "shennai", RPC]
+            "-o", "ConnectTimeout=8", "-o", "ClearAllForwardings=yes", "shennai", RPC.replace("mac_queue.py", "mac_rollout.py") if deploy else RPC]
     response = subprocess.run(args, input=json.dumps(request).encode(), capture_output=True,
-                              timeout=30, check=True)
+                              timeout=300 if deploy else 30, check=True)
     return json.loads(response.stdout)
 
 
 def author(spec, previous, repair):
+    prompt = (AUTHOR_PROMPT + "运行环境为 Monty 纯 Python 子集。仅生成实现，不调用任何工具。\n"
+                  + json.dumps(dict(approved=spec, previous=previous, diagnostic=repair), ensure_ascii=False))
+    return codex(prompt, SCHEMA)
+
+
+def codex(prompt, schema):
     with tempfile.TemporaryDirectory(prefix="rsi-codex-") as directory:
         root = Path(directory)
-        (root / "schema.json").write_text(json.dumps(SCHEMA))
+        (root / "schema.json").write_text(json.dumps(schema))
         args = [CLI, "exec", "--ignore-user-config", "--no-subagents", "--disable", "shell_tool",
                 "--disable", "unified_exec", "--disable", "apps", "--sandbox", "read-only",
                 "--ephemeral", "--skip-git-repo-check", "--output-schema", "schema.json",
                 "--output-last-message", "result.json", "-"]
-        prompt = (AUTHOR_PROMPT + "运行环境为 Monty 纯 Python 子集。仅生成实现，不调用任何工具。\n"
-                  + json.dumps(dict(approved=spec, previous=previous, diagnostic=repair), ensure_ascii=False))
         env = dict(HOME=str(Path.home()), PATH="/usr/bin:/bin:/opt/homebrew/bin", TMPDIR=directory)
         subprocess.run(args, input=prompt.encode(), cwd=root, timeout=180, env=env,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
@@ -57,6 +61,10 @@ class Releases:
         self.remote = remote
 
     def publish(self, parent, catalog, job_id, stage):
+        body = json.dumps(catalog, ensure_ascii=False, indent=2, sort_keys=True).encode()
+        return self.push(parent, body, job_id, stage, BRANCH, "tools.json")
+
+    def push(self, parent, body, job_id, stage, branch, filename):
         # A receipt in the commit identifies an already successful push after
         # a lost SSH acknowledgement. Only a direct child of parent is accepted.
         env = {"HOME": str(Path.home()), "PATH": "/usr/bin:/bin",
@@ -69,16 +77,15 @@ class Releases:
                     capture_output=True, timeout=50, check=True, env=env).stdout.decode().strip()
 
             git("init", "--bare", "-q")
-            head = git("ls-remote", self.remote, BRANCH).split()
+            head = git("ls-remote", self.remote, branch).split()
             current = head[0] if head else ""
             if current:
-                git("fetch", "--no-tags", "--quiet", self.remote, BRANCH)
+                git("fetch", "--no-tags", "--quiet", self.remote, branch)
                 if current != git("rev-parse", "FETCH_HEAD"):
                     raise Conflict()
             message = f"RSI {stage} {job_id}"
-            body = json.dumps(catalog, ensure_ascii=False, indent=2, sort_keys=True).encode()
             blob = git("hash-object", "-w", "--stdin", data=body)
-            tree = git("mktree", data=f"100644 blob {blob}\ttools.json\n".encode())
+            tree = git("mktree", data=f"100644 blob {blob}\t{filename}\n".encode())
             if current != parent:
                 if (current and git("show", "-s", "--format=%s", current) == message
                         and git("show", "-s", "--format=%P", current) == parent
@@ -86,7 +93,7 @@ class Releases:
                     return current
                 raise Conflict()
             rev = git("commit-tree", tree, *(["-p", parent] if parent else []), "-m", message)
-            git("push", "--quiet", f"--force-with-lease={BRANCH}:{parent}", self.remote, f"{rev}:{BRANCH}")
+            git("push", "--quiet", f"--force-with-lease={branch}:{parent}", self.remote, f"{rev}:{branch}")
             return rev
 
 
@@ -108,6 +115,9 @@ class Worker:
 
         try:
             state = job["state"]
+            if job.get("kind") == "project":
+                from .mac_project import execute
+                return await execute(self, job, update)
             old = job["previous"]
             if state == "queued" and job["app"] != self.baseline:
                 return await update("changed")
@@ -149,6 +159,7 @@ class Worker:
 async def main():
     root = Path(__file__).resolve().parents[2]
     worker = Worker((root / "REVISION").read_text().strip(), Sandbox("/opt/homebrew/bin/node"), Releases())
+    worker.revision_path = root / "REVISION"
     for _ in range(4):
         if not await worker.step():
             break

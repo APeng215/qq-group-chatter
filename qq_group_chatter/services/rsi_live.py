@@ -37,10 +37,10 @@ class LiveRSI(RSITrial):
         return plans if int(ctx.user_id) == self.admin_id else []
 
     def state(self, ctx):
-        return {"pending": [{"version": p.version, "feature": p.feature.spec()} for p in self.visible(ctx)],
+        return {"pending": [{"version": p.version, ("project" if p.target == "project" else "feature"): p.feature.spec()} for p in self.visible(ctx)],
                 "available": [item["feature"] for item in self.publisher.catalog.values()]}
 
-    async def propose(self, *, context, feature, revise=None):
+    async def propose(self, *, context, feature=None, project=None, revise=None):
         if context.conversation_type != "group" and int(context.user_id) != self.admin_id:
             return {"error": "private_owner_only"}
         if self.publisher.blocked:
@@ -48,7 +48,7 @@ class LiveRSI(RSITrial):
         event = SimpleNamespace(self_id=int(context.bot_user_id), user_id=int(context.user_id),
             group_id=context.group_id and int(context.group_id), message_id=context.message_id,
             message_type=context.conversation_type)
-        decision = {"feature": feature}
+        decision = {"project": project} if project is not None else {"feature": feature}
         if revise is not None:
             decision["revise"] = revise
         answer = await self._conversation(event, "", self.visible(context), decision=decision)
@@ -62,6 +62,20 @@ class LiveRSI(RSITrial):
         return {"result": values[0]}
 
     def tools(self):
+        if self.delivery:
+            yield AgentTool("rsi_project",
+                "用户希望开发或修复神奈自身功能时，结合多轮讨论拟定具体源码改动方案和可独立验证的验收条件。"
+                "可改业务源码、新增模块、工具、定时逻辑、对话提示等。普通使用、讨论可行性、否定、需求不明不提交。"
+                "只提交产品行为，不含隐私、原聊天、命令。不得涉及权限、系统、安全、网络配置、发布或其他仓库。"
+                "修订待定项目传 revise。提交会发负责人私聊，只有本人好友私聊引用确认才开发。"
+                "单纯数据变换工具用 rsi_propose。",
+                {"type": "object", "required": ["project"], "additionalProperties": False,
+                 "properties": {"revise": {"type": "integer", "minimum": 1},
+                    "project": {"type": "object", "additionalProperties": False,
+                       "required": ["name", "description", "acceptance"],
+                       "properties": {"name": {"type": "string"}, "description": {"type": "string"},
+                            "acceptance": {"type": "array", "minItems": 1, "items": {"type": "string"}}}}}},
+                self.propose, requires_context=True, cacheable=False)
         case = {"type": "object", "required": ["input", "expected"], "additionalProperties": False,
                 "properties": {"input": {"type": "object"}, "expected": {"type": "string"}}}
         feature = {"type": "object", "required": ["name", "description", "cases"],

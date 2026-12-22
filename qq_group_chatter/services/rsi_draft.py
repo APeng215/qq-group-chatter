@@ -152,3 +152,27 @@ async def test_approved_examples(data, expected):
             patch.append(f"diff --git a/{name} b/{name}\nnew file mode 100644\n")
             patch.extend(difflib.unified_diff([], saved.splitlines(True), "/dev/null", "b/" + name))
     return Draft(digest, "".join(patch))
+
+
+@dataclass(frozen=True)
+class ProjectPlan:
+    name: str
+    description: str
+    acceptance: tuple[str, ...]
+
+    @classmethod
+    def parse(cls, value):
+        if not isinstance(value, dict) or set(value) != {"name", "description", "acceptance"}:
+            return None
+        checks = value["acceptance"]
+        if (not plain(value["name"]) or not plain(value["description"])
+                or type(checks) is not list or not checks or not all(map(plain, checks))
+                or len(json.dumps(value, ensure_ascii=False)) > 2400):
+            return None
+        return cls(value["name"], value["description"], tuple(checks))
+
+    def spec(self):
+        return dict(name=self.name, description=self.description, acceptance=list(self.acceptance))
+
+    def preview(self):
+        return f"{self.name}\n{self.description}\n验收要求\n" + "\n".join("• " + s for s in self.acceptance)

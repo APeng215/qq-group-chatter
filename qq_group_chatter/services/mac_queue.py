@@ -10,6 +10,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 RESULTS = {
+    "deployed": "新版本通过测试并上线，控制台和 OneBot 检查通过。",
+    "reverted": "新版本上线检查失败，已恢复原服务，发布分支已撤回。",
+    "rejected": "项目改动未通过测试或独立审查，未上线。",
     "ok": "已完成开发和验收，推送成功，神奈已加载新版本。",
     "failed": "独立验收未通过，未发布。",
     "changed": "基线已变化，请重新提交方案并确认。",
@@ -41,6 +44,8 @@ class Mailbox:
     def enqueue(self, plan, admin, catalog, app_revision):
         body = dict(id=plan.digest(), spec=plan.feature.spec(), baseline=plan.baseline,
                     app=app_revision, previous=catalog)
+        if plan.target == "project":
+            body.update(kind="project", previous={})
         with self.tx() as db:
             return db.execute("INSERT OR IGNORE INTO jobs VALUES (?,?,?,?,?,'queued',NULL,0,NULL,0)",
                 (body["id"], admin, plan.bot, plan.version, json.dumps(body))).rowcount == 1
@@ -59,7 +64,7 @@ class Mailbox:
                 if state not in ("queued", "prepared", "undo") or row["expires"] > now:
                     return {}
                 lease = secrets.token_hex(16)
-                db.execute("UPDATE jobs SET lease=?,expires=? WHERE id=?", (lease, now + 900, key))
+                db.execute("UPDATE jobs SET lease=?,expires=? WHERE id=?", (lease, now + (3600 if body.get("kind") == "project" else 900), key))
                 return dict(body, lease=lease, state=state)
             if (key != request.get("id") or not row["lease"] or row["lease"] != request.get("lease")
                     or row["expires"] <= now):
@@ -67,7 +72,24 @@ class Mailbox:
             if op == "release":
                 db.execute("UPDATE jobs SET lease=NULL,expires=0 WHERE id=?", (key,))
                 return {"ok": True}
-            if op == "prepare" and state == "queued":
+            if body.get("kind") == "project":
+                if op == "stage" and state == "queued" and re.fullmatch("[a-f0-9]{40}", request["revision"]):
+                    body.update(candidate=request["revision"])
+                    state = "prepared"
+                elif op == "published" and state == "prepared" and not body.get("published"):
+                    if not re.fullmatch("[a-f0-9]{40}", request["revision"]):
+                        raise ValueError("invalid publication")
+                    body["published"] = request["revision"]
+                elif op == "renew":
+                    db.execute("UPDATE jobs SET expires=? WHERE id=?", (now + 3600, key))
+                    return {"ok": True}
+                elif op in ("changed", "rejected", "conflict") or (
+                        state == "prepared" and op in ("deployed", "reverted")):
+                    db.execute("UPDATE jobs SET result=? WHERE id=?", (op, key))
+                    return {"ok": True}
+                else:
+                    raise ValueError("bad project transition")
+            elif op == "prepare" and state == "queued":
                 source = request["source"]
                 if not isinstance(source, str) or len(source) > 64000:
                     raise ValueError("bad source")

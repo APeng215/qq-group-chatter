@@ -21,7 +21,8 @@ class Delivery:
 
     def enqueue(self, plan):
         pub = self.live.publisher
-        if pub.revision != plan.baseline or pub.blocked or current_revision() != self.revision:
+        baseline = self.revision if plan.target == "project" else pub.revision
+        if baseline != plan.baseline or pub.blocked or current_revision() != self.revision:
             return "基线已变化，请重新确认。"
         if not self.queue.enqueue(plan, self.live.admin_id, pub.catalog, self.revision):
             return "该版本已处理。"
