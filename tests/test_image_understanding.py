@@ -315,7 +315,7 @@ async def test_full_chat_search_ingestion_share_snapshot_and_trace_has_no_base64
     assert image_blocks[0][1]["image_url"]["url"].startswith("data:image/png;base64,")
     traces = store.snapshot()["traces"]
     assert all(t["image_context"]["sent_count"] == 1 for t in traces)
-    assert "data:image" not in store.path.read_text(encoding="utf-8")
+    assert "data:image" not in json.dumps(traces)
     assert all(next(m["content"] for m in reversed(t["messages"]) if m["role"] == "user")[2]["type"] == "image_ref" for t in traces)
     assert "历史图片仅供指代理解" in planner_client.calls[0]["messages"][0]["content"]
     for call in calls:

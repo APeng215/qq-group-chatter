@@ -11,7 +11,7 @@
 <p>本地查看提示词模板与真实 LLM 请求。选择项目目录后每 2 秒刷新，无需启动服务，文件内容不会上传。</p>
 <nav><button id="directory">选择项目目录</button><button id="restore" hidden>恢复目录访问</button><button id="forget" hidden>忘记项目目录</button><button id="traceFile">选择其他 trace 文件</button><button id="importButton">导入快照</button><input id="importFile" type="file" accept=".jsonl,.json,.md" hidden><button id="templates">提示词模板</button><button id="calls">真实调用</button><label><input id="follow" type="checkbox" checked>跟随最新调用</label></nav>
 <p id="status" role="status">请用 Edge / Chrome 打开，选择 qq-group-chatter 项目目录。首次选择需要浏览器授权只读访问。</p>
-<small>真实调用来自 logs/llm-traces.jsonl（可另选自定义路径）。无新请求时显示上次调用；模板修改需重启机器人，运行中进程可能仍使用旧模板。其他浏览器可导入快照，快照不会自动更新。</small>
+<small>新版请导入 /api/llm-traces 的本地 JSON 快照。旧版仍可读取 JSONL。无新请求时显示上次调用；模板修改需重启机器人，运行中进程可能仍使用旧模板。其他浏览器可导入快照，快照不会自动更新。</small>
 <p><small>项目目录会保存在当前浏览器，下次自动恢复。若读取权限过期，只需点击“恢复目录访问”，无需重新选目录。清除浏览器数据、更换浏览器或移动本页面后可能需要重新选择。</small></p>
 </header>
 <main><aside id="list" aria-label="提示词或调用列表"></aside><article id="detail"><section>选择项目目录后，在这里查看完整 system / user 模板，或实际请求中的逐条 messages。</section></article></main>
@@ -57,7 +57,11 @@ async function initializeSelection(){
   catch(e){status('浏览器暂不能保存或恢复目录，本次仍可手动选择：'+e.message)}
 }
 function parsePrompts(text){const result={};for(const match of text.matchAll(/^<!-- prompt: ([\w.-]+) -->\r?\n([\s\S]*?)\r?\n<!-- \/prompt -->$/gm))result[match[1]]=match[2].trim();if(!Object.keys(result).length)throw Error('未找到提示词区块');return result}
-function parseTraces(text){let records=new Map(),bad=0;const lines=text.trim().startsWith('[')?JSON.parse(text):text.split(/\r?\n/).filter(x=>x.trim()).flatMap(x=>{try{return [JSON.parse(x)]}catch{bad++;return []}});for(const event of lines){if(!event||!event.trace_id)continue;records.set(event.trace_id,{...records.get(event.trace_id),...event})}return {traces:[...records.values()].reverse(),bad}}
+function parseTraces(text){
+if(text.trimStart().startsWith('{')){
+  try{const snapshot=JSON.parse(text);if(Array.isArray(snapshot.traces))return {traces:snapshot.traces,bad:0}}catch{}
+}
+let records=new Map(),bad=0;const lines=text.trim().startsWith('[')?JSON.parse(text):text.split(/\r?\n/).filter(x=>x.trim()).flatMap(x=>{try{return [JSON.parse(x)]}catch{bad++;return []}});for(const event of lines){if(!event||!event.trace_id)continue;records.set(event.trace_id,{...records.get(event.trace_id),...event})}return {traces:[...records.values()].reverse(),bad}}
 function block(title,value){const section=document.createElement('section'),h=document.createElement('h2'),pre=document.createElement('pre');h.textContent=title;pre.textContent=typeof value==='string'?value:JSON.stringify(value,null,2);section.append(h,pre);$('detail').append(section)}
 function expanded(name){let text=prompts[name]||'';for(const [key,file] of [['bot_identity_prompt','bot_identity.txt'],['chat_context_rules','chat_context_rules.txt']])text=text.replaceAll('{'+key+'}',prompts[file]||'{'+key+'}');return text}
 function show(){const items=mode==='templates'?[['chat','普通聊天 · 完整模板'],['search','搜索增强 · 完整模板'],['planner','长期记忆 Planner'],...Object.keys(prompts).map(n=>[n,n])]:traces.map(t=>[t.trace_id,`${t.created_at||''}\n${t.component||''} / ${t.operation||''} · 第 ${t.attempt||1} 步 · ${t.status||''}\n${(t.current_user_message||'').slice(-100)}`]);
@@ -71,7 +75,13 @@ if(t.image_context)block('图片上下文（trace 中的元数据，不含 Base6
 block('完整 trace（含工具事件与响应）',t);
 }
 async function child(directory,parts){for(const p of parts.slice(0,-1))directory=await directory.getDirectoryHandle(p);return directory.getFileHandle(parts.at(-1))}
-async function refresh(){if(busy||(!root&&!traceHandle))return;busy=true;const errors=[];try{if(root){try{const h=await child(root,['qq_group_chatter','prompts','prompts.md']);prompts=parsePrompts(await (await h.getFile()).text())}catch(e){errors.push('模板：'+e.message)}}try{const h=traceHandle||await child(root,['logs','llm-traces.jsonl']);const parsed=parseTraces(await (await h.getFile()).text());traces=parsed.traces;if(parsed.bad)errors.push(`${parsed.bad} 行暂未解析，下次刷新重试`)}catch(e){errors.push('trace：'+e.message)}show();status(`本地读取 ${new Date().toLocaleTimeString()} · ${Object.keys(prompts).length} 个模板 · ${traces.length} 次调用${errors.length?' · '+errors.join('；'):''}`)}finally{busy=false}}
+async function defaultTraceFile(){
+  try{await child(root,['logs','llm-traces.sqlite3'])}
+  catch(e){if(e.name==='NotFoundError')return child(root,['logs','llm-traces.jsonl']);throw e}
+  traces=[]
+  throw Error('已切换到 SQLite，请导入 /api/llm-traces 的 JSON 快照，实时记录见 /console')
+}
+async function refresh(){if(busy||(!root&&!traceHandle))return;busy=true;const errors=[];try{if(root){try{const h=await child(root,['qq_group_chatter','prompts','prompts.md']);prompts=parsePrompts(await (await h.getFile()).text())}catch(e){errors.push('模板：'+e.message)}}try{const h=traceHandle||await defaultTraceFile();const parsed=parseTraces(await (await h.getFile()).text());traces=parsed.traces;if(parsed.bad)errors.push(`${parsed.bad} 行暂未解析，下次刷新重试`)}catch(e){errors.push('trace：'+e.message)}show();status(`本地读取 ${new Date().toLocaleTimeString()} · ${Object.keys(prompts).length} 个模板 · ${traces.length} 次调用${errors.length?' · '+errors.join('；'):''}`)}finally{busy=false}}
 $('directory').onclick=async()=>{try{if(!window.showDirectoryPicker)throw Error('当前浏览器不支持实时读取，请用 Edge / Chrome，或导入快照');root=await window.showDirectoryPicker({mode:'read',id:'kanna-project',startIn:savedRoot||'documents'});savedRoot=root;traceHandle=undefined;selectionButtons();let saveError;try{await selectionStore('put',savedRoot)}catch(e){saveError=e}await refresh();if(saveError)status('目录已打开，但浏览器无法记住该目录：'+saveError.message)}catch(e){status(e.name==='AbortError'?'已取消选择':e.message)}};
 $('restore').onclick=()=>restoreSelection(true);
 $('forget').onclick=async()=>{try{await selectionStore('delete');savedRoot=root=traceHandle=undefined;prompts={};traces=[];selectionButtons();show();status('已忘记项目目录；本地项目文件未更改。')}catch(e){status('无法清除保存的目录：'+e.message)}};

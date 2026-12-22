@@ -1,15 +1,25 @@
 from __future__ import annotations
 
+import copy
 import json
-import threading
+import sqlite3
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from qq_group_chatter.observability import sanitize_log_text, record_error
+from qq_group_chatter.observability import log_event, record_error, sanitize_log_text
 from qq_group_chatter.token_usage import TokenLedger, feature
+
+
+# One FIFO across stores so a second reader of the same path can see queued writes.
+# Python joins the thread on exit. The application also flushes on graceful stop.
+_writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="llm-trace")
 
 
 @dataclass
@@ -22,7 +32,8 @@ class LLMTraceStore:
         self.path = Path(path)
         self.max_records = max(1, int(max_records))
         self.enabled = enabled
-        self._lock = threading.Lock()
+        self.database = self.path.with_suffix(".sqlite3") if self.path.suffix == ".jsonl" else Path(str(self.path) + ".sqlite3")
+        self._ready = False
         self.ledger = TokenLedger(self.path)
 
     @classmethod
@@ -159,7 +170,16 @@ class LLMTraceStore:
             traces: list[dict[str, Any]] = []
             errors: list[str] = ["LLM trace store is disabled."]
         else:
-            traces, errors = self._read_traces()
+            self.flush()
+            with closing(self._connect()) as db:
+                traces = []
+                errors = []
+                rows = db.execute("""SELECT metadata, messages FROM traces JOIN payloads USING(id)
+                    ORDER BY created DESC, traces.rowid DESC LIMIT ?""", (self.max_records,))
+                for metadata, messages in rows:
+                    trace = json.loads(metadata)
+                    trace["messages"] = json.loads(messages)
+                    traces.append(trace)
             for trace in traces:
                 trace["token_feature"] = feature(trace)
         return {
@@ -169,96 +189,111 @@ class LLMTraceStore:
             "errors": errors,
         }
 
-    def clear(self) -> None:
-        if not self.enabled:
+    def _connect(self):
+        db = sqlite3.connect(self.database, timeout=10)
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
+
+    def _initialize(self):
+        if self._ready:
             return
-        with self._lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text("", encoding="utf-8")
+        self.database.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS traces(
+                id TEXT PRIMARY KEY, created TEXT, metadata TEXT, last_calls TEXT)""")
+            db.execute("CREATE INDEX IF NOT EXISTS newest ON traces(created DESC)")
+            db.execute("""CREATE TABLE IF NOT EXISTS payloads(
+                id TEXT PRIMARY KEY REFERENCES traces(id) ON DELETE CASCADE, messages TEXT)""")
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                if self.path.is_file():
+                    with self.path.open(encoding="utf-8-sig") as legacy:
+                        for line in legacy:
+                            try:
+                                event = json.loads(line)
+                            except json.JSONDecodeError:
+                                continue
+                            if isinstance(event, dict) and event.get("trace_id"):
+                                self._merge(db, event)
+                db.execute("PRAGMA user_version=1")
+            self._prune(db)
+        self._ready = True
 
-    def _append_event(self, event: dict[str, Any]) -> None:
-        if not self.enabled:
-            return
-        with self._lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("a", encoding="utf-8") as file:
-                file.write(json.dumps(event, ensure_ascii=False, default=str) + "\n")
-            self._compact_locked(event)
+    def _prune(self, db):
+        db.execute("""DELETE FROM traces WHERE rowid IN
+            (SELECT rowid FROM traces ORDER BY created DESC, rowid DESC LIMIT -1 OFFSET ?)""",
+            (self.max_records,))
 
-    def token_snapshot(self):
-        with self._lock:
-            if not self.enabled:
-                return {"disabled": True, "rows": []}
-            if not self.ledger.loaded:
-                self.ledger.record(self._read_traces_unlocked()[0])
-            return self.ledger.snapshot()
-
-    def _compact_locked(self, event) -> None:
-        traces, _ = self._read_traces_unlocked()
-        if not self.ledger.loaded or event["event"] in ("success", "error"):
+    def _merge(self, db, event):
+        key = event["trace_id"]
+        old = db.execute("SELECT metadata,last_calls FROM traces WHERE id=?", (key,)).fetchone()
+        if not old and "messages" not in event and "created_at" not in event:
+            return  # A late update cannot resurrect a cleared or evicted trace.
+        meta = json.loads(old[0]) if old else {}
+        meta.update({k: v for k, v in event.items() if k not in {"event", "messages"}})
+        meta.setdefault("created_at", event.get("updated_at") or _now_iso())
+        meta.setdefault("status", "running")
+        calls = json.loads(old[1]) if old else []
+        if "messages" in event:
+            calls = next((m["tool_calls"] for m in reversed(event["messages"])
+                          if m.get("role") == "assistant" and m.get("tool_calls")), [])
+            # Only names are needed to classify usage at completion.
+            calls = [{"name": (c.get("function") or c).get("name")} for c in calls]
+        db.execute("""INSERT INTO traces VALUES (?,?,?,?) ON CONFLICT(id)
+            DO UPDATE SET metadata=excluded.metadata,last_calls=excluded.last_calls""",
+            (key, meta["created_at"], json.dumps(meta, ensure_ascii=False, default=str), json.dumps(calls)))
+        if not old or "messages" in event:
+            db.execute("INSERT OR REPLACE INTO payloads VALUES (?,?)",
+                       (key, json.dumps(event.get("messages", []), ensure_ascii=False, default=str)))
+        if meta["status"] in ("success", "error") and event.get("event") != "result":
+            summary = dict(meta, messages=[{"role": "assistant", "tool_calls": calls}])
             try:
-                self.ledger.record(traces, event["trace_id"])
+                self.ledger.record([summary], key)
             except Exception as exc:
                 record_error("token_usage", exc)
-                self.ledger.loaded = False
-        traces = traces[: self.max_records]
-        compact_events = [_trace_to_event(trace) for trace in reversed(traces)]
-        self.path.write_text(
-            "".join(
-                json.dumps(event, ensure_ascii=False, default=str) + "\n"
-                for event in compact_events
-            ),
-            encoding="utf-8",
-        )
 
-    def _read_traces(self) -> tuple[list[dict[str, Any]], list[str]]:
-        with self._lock:
-            return self._read_traces_unlocked()
+    def _append_event(self, event):
+        if self.enabled:
+            # Freeze mutable tool arguments before handing off. Strings are shared.
+            _writer.submit(copy_context().run, self._write, copy.deepcopy(event), time.perf_counter())
 
-    def _read_traces_unlocked(self) -> tuple[list[dict[str, Any]], list[str]]:
-        if not self.path.exists():
-            return [], []
-        errors: list[str] = []
-        merged: dict[str, dict[str, Any]] = {}
-        order: dict[str, int] = {}
-        for line_number, raw_line in enumerate(
-            self.path.read_text(encoding="utf-8").splitlines(),
-            start=1,
-        ):
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(event, dict):
-                continue
-            trace_id = str(event.get("trace_id") or "")
-            if not trace_id:
-                errors.append(f"Missing trace_id at line {line_number}.")
-                continue
-            if trace_id not in merged:
-                merged[trace_id] = {"trace_id": trace_id}
-                order[trace_id] = line_number
-            merged[trace_id].update({k: v for k, v in event.items() if k != "event"})
-            merged[trace_id].setdefault("created_at", event.get("updated_at") or _now_iso())
-            merged[trace_id].setdefault("status", "running")
-        traces = sorted(
-            merged.values(),
-            key=lambda item: (
-                str(item.get("created_at") or item.get("updated_at") or ""),
-                order.get(str(item.get("trace_id")), 0),
-            ),
-            reverse=True,
-        )
-        return traces[: self.max_records], errors
+    def _write(self, event, queued):
+        start = time.perf_counter()
+        try:
+            self._initialize()
+            with closing(self._connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                self._merge(db, event)
+                if event["event"] == "start":
+                    self._prune(db)
+            log_event("trace_written", trace_id=event["trace_id"], phase=event["event"],
+                      queue_ms=round((start - queued) * 1000, 2),
+                      duration_ms=round((time.perf_counter() - start) * 1000, 2),
+                      api_ms=event.get("duration_ms"))
+        except Exception as exc:
+            record_error("trace_write", exc)
 
+    def flush(self):
+        if self.enabled:
+            _writer.submit(self._initialize).result()
 
-def _trace_to_event(trace: dict[str, Any]) -> dict[str, Any]:
-    event = dict(trace)
-    event["event"] = str(trace.get("status") or "snapshot")
-    return event
+    def clear(self):
+        if self.enabled:
+            _writer.submit(self._clear).result()
+
+    def _clear(self):
+        self._initialize()
+        with closing(self._connect()) as db, db:
+            db.execute("DELETE FROM traces")
+            if self.path.exists():
+                self.path.write_text("", encoding="utf-8")
+
+    def token_snapshot(self):
+        if not self.enabled:
+            return {"disabled": True, "rows": []}
+        self.flush()
+        return self.ledger.snapshot()
 
 
 def _summary(traces: list[dict[str, Any]]) -> dict[str, Any]:

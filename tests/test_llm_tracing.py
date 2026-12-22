@@ -161,7 +161,7 @@ def test_trace_store_keeps_latest_records_and_ignores_malformed_lines():
     assert [trace["trace_id"] for trace in snapshot["traces"]] == [third, second]
     assert all(trace["trace_id"] != first for trace in snapshot["traces"])
     assert snapshot["errors"] == []
-    assert path.read_text(encoding="utf-8").count("\n") == 2
+    assert path.read_text(encoding="utf-8") == "{not json}\n"
 
 
 def test_trace_store_clear_truncates_file():
@@ -180,7 +180,7 @@ def test_trace_store_clear_truncates_file():
     store.clear()
 
     assert store.snapshot()["traces"] == []
-    assert (tmp_path / "traces.jsonl").read_text(encoding="utf-8") == ""
+    assert LLMTraceStore(store.path).snapshot()["traces"] == []
 
 
 def test_trace_store_sanitizes_error_messages():
@@ -264,3 +264,74 @@ def test_token_ledger_retains_features_across_rotation_without_double_counting(t
         assert data["长期记忆规划"]["missing"] == 1
         assert data["网页阅读 + 联网搜索"]["total"] == 33
         assert sum(r["calls"] for r in data.values()) == 3
+
+
+def _begin(store, messages=None):
+    return store.record_start(component="chat_agent", operation="agent_step", model="test",
+        thinking="enabled", temperature=0.7, response_format=None, messages=messages or [])
+
+
+def test_background_writer_never_waits_on_reader_or_mutable_inputs(tmp_path, monkeypatch):
+    import threading
+    store = LLMTraceStore(tmp_path / "trace.jsonl")
+    started, release = threading.Event(), threading.Event()
+    write = store._write
+
+    def blocked(*args):
+        started.set()
+        assert release.wait(5)
+        write(*args)
+
+    monkeypatch.setattr(store, "_write", blocked)
+    messages = [{"role": "user", "content": "original"}]
+    try:
+        tid = _begin(store, messages)
+        assert started.wait(2)
+        messages[0]["content"] = "mutated"
+        store.record_success(trace_id=tid, response_text="ok", duration_ms=1, usage=None)
+        store.record_result(trace_id=tid, parsed_action="reply", final_reply="done")
+    finally:
+        release.set()
+    store.flush()
+    record = LLMTraceStore(store.path).snapshot()["traces"][0]
+    assert record["messages"][0]["content"] == "original"
+    assert record["final_reply"] == "done"
+
+
+def test_legacy_stream_import_once_and_clear_preserves_usage(tmp_path):
+    import sqlite3
+    path = tmp_path / "trace.jsonl"
+    events = [
+        dict(trace_id="a", created_at="2026-02-01T00:00:00Z", event="start", messages=[]),
+        dict(trace_id="a", event="success", status="success", usage={"total_tokens":123}),
+        dict(trace_id="a", event="result", final_reply="legacy")]
+    path.write_text("invalid\n"+"\n".join(map(json.dumps, events)), encoding="utf8")
+    store = LLMTraceStore(path)
+    assert store.snapshot()["traces"][0]["final_reply"] == "legacy"
+    db = sqlite3.connect(store.database)
+    assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    db.close()
+    path.write_text(json.dumps({**events[0], "trace_id":"other"}), encoding="utf8")
+    store = LLMTraceStore(path)
+    assert [t["trace_id"] for t in store.snapshot()["traces"]] == ["a"]
+    store.clear()
+    store.record_result(trace_id="a", parsed_action="reply", final_reply="late")
+    assert not store.snapshot()["traces"]
+    assert store.token_snapshot()["rows"][0]["total"] == 123
+
+
+def test_payload_not_rewritten_on_success_and_result(tmp_path):
+    import sqlite3
+    store = LLMTraceStore(tmp_path / "trace.jsonl")
+    tid = _begin(store, [{"role":"assistant","tool_calls":[{"function":{"name":"web_search"}}]}])
+    store.flush()
+    db = sqlite3.connect(store.database)
+    db.executescript("""
+        CREATE TRIGGER immutable BEFORE UPDATE ON payloads BEGIN SELECT RAISE(ABORT,'changed'); END;
+        CREATE TRIGGER no_insert BEFORE INSERT ON payloads BEGIN SELECT RAISE(ABORT,'replaced'); END;
+    """)
+    db.close()
+    store.record_success(trace_id=tid, response_text="ok", duration_ms=2, usage={"total_tokens":5})
+    store.record_result(trace_id=tid, parsed_action="reply", final_reply="ok")
+    assert store.snapshot()["traces"][0]["final_reply"] == "ok"
+    assert store.token_snapshot()["rows"][0]["feature"] == "联网搜索"

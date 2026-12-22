@@ -285,7 +285,7 @@ npm run test:e2e
 
 默认不轮询，手动刷新保留当前轮次、调用及详情标签。筛选导出只包含匹配调用，详情可复制整轮调用。旧 trace 缺少轮次标识时独立展示；调用耗时合计不代表端到端等待时间，模型生成成功也不代表 QQ 已发送。
 
-LLM 控制台默认读取 `logs/llm-traces.jsonl`，最多保留最近 500 次调用。它会保存原始聊天上下文，可能包含 QQ 号、昵称、当前消息、短期历史、长期记忆片段和联网搜索网页正文片段；这是本地调试数据，不要提交、公开或发给无关人员。普通日志仍会尽量避免输出原始 QQ 号、API key 和敏感消息内容。
+LLM 控制台使用 SQLite WAL。配置路径沿用原 JSONL 名称，实际追踪库默认为 `logs/llm-traces.sqlite3`。首次后台初始化逐行导入原文件，旧文件保留至手动清空。新记录由后台线程按顺序增量写入，正常停服会等待写入完成，异常断电可能丢失尚未写入的事件。普通日志的 `trace_written` 记录排队、落库及 API 耗时。追踪库最多保留最近 500 次调用。它会保存原始聊天上下文，可能包含 QQ 号、昵称、当前消息、短期历史、长期记忆片段和联网搜索网页正文片段；这是本地调试数据，不要提交、公开或发给无关人员。普通日志仍会尽量避免输出原始 QQ 号、API key 和敏感消息内容。
 
 具体端口以 NoneBot 运行配置为准。
 
@@ -381,11 +381,7 @@ QQ_GROUP_CHATTER_FILE_LOG_RETENTION=5
 
 日志会尽量避免输出原始 QQ 号、API key 和敏感消息内容。
 
-LLM trace 不是普通日志。它默认写入：
-
-```text
-logs/llm-traces.jsonl
-```
+LLM trace 默认写入 `logs/llm-traces.sqlite3`，与普通日志分开保存。
 
 这个文件用于复现 LLM 调用问题，会保存原始 prompt 和 response；`logs/` 已经被 Git 忽略，不要手动提交或公开它。
 
@@ -440,7 +436,7 @@ python -m pip install -e .
 - 联网搜索：`qq_group_chatter/services/deepseek_search.py`
 - Prompt 全集（运行时唯一来源）：`qq_group_chatter/prompts/prompts.md`，各区块正文保持原样，区块外的说明不会发给模型；修改后重启机器人。
 - 运行控制台 `/console` 的“提示词”页签直接读取后端，无需选择本地目录：分别展示当前进程已加载的完整 system / user 模板与磁盘文件区块，支持复制、手动刷新和每 5 秒自动刷新。真实请求中的动态上下文仍在 LLM 控制台的“请求上下文”中查看。
-- 本地 Context 查看器：双击根目录 `context-viewer.html`，用 Edge / Chrome 选择项目根目录，无需部署或启动服务。页面每 2 秒读取提示词与 `logs/llm-traces.jsonl`，可查看展开后的 system 模板、user 模板，以及真实调用的逐条 messages、图片元数据和工具事件。自定义 trace 路径可通过“选择其他 trace 文件”指定；其他浏览器可导入文件快照（不会自动刷新）。真实调用来自已记录请求，不是下一轮尚未生成的上下文；trace 关闭或没有新请求时不会出现新内容。查看器只在本地读取，不上传内容；图片 Base64 和未被 trace 记录的请求字段不在此视图内。
+- 本地 Context 查看器：双击根目录 `context-viewer.html`，用 Edge / Chrome 选择项目根目录，无需部署或启动服务。页面每 2 秒读取提示词和旧版 JSONL。使用新版 SQLite 时请将本机 `/api/llm-traces` 的响应保存为私有 JSON 快照并用“导入快照”打开，实时记录在 `/console` 查看，可查看展开后的 system 模板、user 模板，以及真实调用的逐条 messages、图片元数据和工具事件。自定义 trace 路径可通过“选择其他 trace 文件”指定；其他浏览器可导入文件快照（不会自动刷新）。真实调用来自已记录请求，不是下一轮尚未生成的上下文；trace 关闭或没有新请求时不会出现新内容。查看器只在本地读取，不上传内容；图片 Base64 和未被 trace 记录的请求字段不在此视图内。
 
 ## 神奈的连续会话与回退
 

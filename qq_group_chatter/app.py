@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from dataclasses import dataclass
@@ -107,6 +108,8 @@ class ChatBotApplication:
                 await self.tools.stop()
             if self.image_service is not None:
                 await self.image_service.stop()
+            if self.llm_trace_store is not None:
+                await asyncio.to_thread(self.llm_trace_store.flush)
 
 
 def create_default_mem0_client(
