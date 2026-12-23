@@ -75,6 +75,14 @@ class LiveRSI(RSITrial):
             pending.append(item)
         return {"pending": pending, "available": [item["feature"] for item in self.publisher.catalog.values()]}
 
+    def project_state(self, ctx):
+        state = self.state(ctx)
+        quote = ctx.quoted_message
+        if quote is not None and quote.user_id == ctx.bot_user_id:
+            # Successful confirmations return before the ordinary chat model runs.
+            state["quoted_confirmation"] = "本轮未进入执行队列。以程序回执为准。"
+        return state
+
     def _preview(self, plan):
         note = plan.presentation
         audience = "原群简版" if plan.group else "仅私聊"
@@ -138,7 +146,8 @@ class LiveRSI(RSITrial):
         if self.delivery:
             yield AgentTool("rsi_project",
                 "用户希望开发或修复神奈自身功能时，结合多轮讨论拟定具体源码改动方案和可独立验证的验收条件。"
-                "可改业务源码、新增模块、工具、定时逻辑、对话提示等。普通使用、讨论可行性、否定、需求不明不提交。"
+                "可改业务源码、新增模块、工具、定时逻辑、对话提示等。用户想改功能且方案已足够具体验收时立即提交，不要求另外说提交。"
+                "普通使用、只讨论可行性、否定、要求暂缓或需求不明时不提交。"
                 "只提交产品行为，不含隐私、原聊天、命令。不得涉及权限、系统、安全、网络配置、发布或其他仓库。"
                 "修订待定项目传 revise。把需要执行的完整要求写入 project，presentation 仅供阅读。"
                 "单纯数据变换工具用 rsi_propose。" + DELIVERY,
@@ -148,7 +157,7 @@ class LiveRSI(RSITrial):
                        "required": ["name", "description", "acceptance"],
                        "properties": {"name": {"type": "string"}, "description": {"type": "string"},
                             "acceptance": {"type": "array", "minItems": 1, "items": {"type": "string"}}}}}},
-                self.propose, requires_context=True, cacheable=False)
+                self.propose, requires_context=True, cacheable=False, snapshot=self.project_state)
         case = {"type": "object", "required": ["input", "expected"], "additionalProperties": False,
                 "properties": {"input": {"type": "object"}, "expected": {"type": "string"}}}
         feature = {"type": "object", "required": ["name", "description", "cases"],

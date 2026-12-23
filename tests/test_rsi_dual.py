@@ -1,6 +1,7 @@
 """Real production tool registration and QQ handler with fake transport and intent."""
 import asyncio
 import json
+import os
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -194,6 +195,75 @@ async def test_harness_group_request_to_confirmation(live, tmp_path, monkeypatch
     assert NOTE["implementation"] not in str(requests[1][-1])
     await group(live, "就照你说的来")
     assert len(jobs(live)) == 1
+
+
+async def test_avatar_discussion_submits_then_enqueues_on_reference(live, tmp_path, monkeypatch):
+    from qq_group_chatter.agent.chat_agent import ChatAgent
+    from qq_group_chatter.agent.deepseek_llm import ToolModelResponse, create_deepseek_chat_llm
+    from qq_group_chatter.agent.harness import Harness
+    from qq_group_chatter.models import LongTermMemoryBundle
+    from qq_group_chatter.orchestrator import ChatOrchestrator
+    from qq_group_chatter.services.short_term_memory import ShortTermMemoryService
+
+    monkeypatch.setattr(chat, "CHAT_KEYWORD_TRIGGER_ENABLED", True)
+    live.delivery = Delivery(live, live.publisher.path.parent)
+    registry = ToolRegistry()
+    for tool in live.tools():
+        registry.register(tool)
+    project = {
+        "name": "查看群成员头像",
+        "description": "按 QQ 号或群昵称查看本群成员或神奈自己的头像，重名时先追问。",
+        "acceptance": ["可查看普通群成员和自己的头像", "重名或找不到时不给出错误的头像"],
+    }
+    note = dict(NOTE, brief="按 QQ 号或称呼看群友和神奈自己的头像。")
+    requests = []
+
+    async def invoke(messages, **kwargs):
+        requests.append(messages)
+        if len(requests) == 1:
+            assert "明确要求暂缓" in messages[0]["content"]
+            return ToolModelResponse("可以按群昵称查，重名先问。", [], None, "stop", None)
+        if len(requests) == 2:
+            assert "无需再等一句" in messages[0]["content"]
+            return ToolModelResponse("", [dict(id="avatar", type="function", function=dict(
+                name="mcp__qq__rsi_project", arguments=json.dumps(dict(project=project, presentation=note))))],
+                None, "tool_calls", None)
+        return ToolModelResponse("方案发好了，引用正式方案就能确认。", [], None, "stop", None)
+
+    if os.environ.get("RSI_TEST_REAL_DEEPSEEK") == "1":
+        model = create_deepseek_chat_llm()
+        assert model is not None
+        live.model = model
+    else:
+        model = SimpleNamespace(ainvoke_messages=invoke, model="deepseek-flash", trace_store=None)
+        live.model.ainvoke.return_value = '{"confirm":true}'
+
+    history = ShortTermMemoryService()
+    agent = ChatAgent(model, tools=registry, harness=Harness(history, tmp_path / "avatar-session"))
+    memory = SimpleNamespace(search=AsyncMock(return_value=LongTermMemoryBundle([], [])),
+                             enqueue_ingestion=AsyncMock())
+    orchestrator = ChatOrchestrator(short_term_memory=history, long_term_memory=memory, chat_agent=agent)
+    orchestrator.live_rsi = live
+    bot = live.provider("201")
+    bot.send.return_value = {"message_id": 88}
+
+    async def request(text, message_id):
+        message = Message(text)
+        event = GroupMessageEvent(time=1700000000 + message_id, self_id=201, user_id=101,
+            message_id=message_id, post_type="message", message_type="group", sub_type="normal",
+            group_id=123, original_message=message, message=message, raw_message=text, font=0,
+            sender={"nickname": "tester"})
+        await chat._handle_message_event(bot, event, orchestrator)
+
+    await request("神奈，能不能让你认群友和自己的头像？先聊做法，先别提交。", 1)
+    bot.call_api.assert_not_awaited()
+    await request("神奈，这个功能就这么定了，按 QQ 号或者群昵称查，重名先问，找不到就直说。", 2)
+    assert [call.args[0] for call in bot.call_api.await_args_list] == ["send_private_msg", "send_group_msg"]
+    assert not jobs(live)
+    await group(live, "确认，你更新吧")
+    assert "已入队" in bot.send.await_args.args[-1]
+    queued, = jobs(live)
+    assert queued["kind"] == "project" and "头像" in queued["spec"]["description"]
 
 
 async def test_private_edit_of_group_proposal_only_shares_new_brief(live, setup):
