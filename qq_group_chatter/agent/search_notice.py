@@ -1,4 +1,4 @@
-"""Group-only waiting text from the model response that requested a search."""
+"""Send one group waiting message before the first valid web search."""
 from __future__ import annotations
 
 import asyncio
@@ -24,9 +24,21 @@ def clean_notice(value: object) -> str | None:
 
 
 class SearchNotice:
-    def __init__(self, context, sender):
+    def __init__(self, context, sender, user_message=""):
         self.sender = sender if getattr(context, "conversation_type", None) == "group" else None
+        self.user_message = user_message
         self.text = None
+
+    def fallback(self):
+        # Quote only the public request. Search parameters can contain recalled context.
+        topic = " ".join(self.user_message.split()).strip(" ，,：:！!？?")
+        topic = topic.removeprefix("神奈").strip(" ，,：:！!？?")
+        if len(topic) >= 4 and not re.search(
+            r"https?://|www\.|\d{7,}|[\[\]{}<>@]|密码|令牌|token|api.?key", topic, re.I
+        ):
+            excerpt = topic[:24] + ("…" if len(topic) > 24 else "")
+            return f"我先查查「{excerpt}」相关的资料喵。"
+        return "我先查一下相关资料，等我一下喵。"
 
     def describe(self, definitions, name="web_search"):
         # Definitions are request-local, but the original parameter schema is shared.
@@ -73,12 +85,12 @@ class SearchNotice:
         if not self.sender or not tool or not Draft202012Validator(tool.parameters).is_valid(args):
             return
         sender, self.sender = self.sender, None
-        if not self.text or self.text == args.get("query"):
-            return
+        text = self.text if self.text != args.get("query") else None
         try:
             async with asyncio.timeout(2):
-                result = sender(self.text)
+                result = sender(text or self.fallback())
                 if inspect.isawaitable(result):
                     await result
+            log_event("search_notice_sent", mode="model" if text else "fallback")
         except Exception as exc:
             log_event("search_notice_failed", error_type=type(exc).__name__)

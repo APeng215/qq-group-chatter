@@ -1,5 +1,9 @@
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from nonebot.adapters.onebot.v11 import GroupMessageEvent, Message, PrivateMessageEvent
 
 from qq_group_chatter.agent.chat_agent import ChatAgent
 from qq_group_chatter.agent.deepseek_llm import ToolModelResponse
@@ -8,6 +12,62 @@ from qq_group_chatter.agent.tools import AgentTool
 from qq_group_chatter.models import (ChatMessage, ConversationContext, LongTermMemoryBundle,
                                     ConversationArchiveRecord)
 from qq_group_chatter.services.short_term_memory import ShortTermMemoryService
+
+
+@pytest.mark.parametrize(("private", "tool_name", "expected_notice"), [
+    (False, "web_search", True),
+    (True, "web_search", False),
+    (False, "web_fetch", False),
+    (False, None, False),
+])
+async def test_first_search_notice_without_model_notice(tmp_path, monkeypatch, private, tool_name, expected_notice):
+    from qq_group_chatter.orchestrator import ChatOrchestrator
+    from qq_group_chatter.plugins import chat
+
+    monkeypatch.setattr(chat, "CHAT_KEYWORD_TRIGGER_ENABLED", True)
+    timeline = []
+    model_calls = 0
+
+    async def invoke(messages, **kwargs):
+        nonlocal model_calls
+        model_calls += 1
+        if model_calls > 1 or tool_name is None:
+            return ToolModelResponse("查到了。", [], None, "stop", None)
+        calls = [dict(id=f"call_{i}", type="function", function=dict(
+            name=f"mcp__qq__{tool_name}", arguments=json.dumps({"query": query})))
+            for i, query in enumerate(("internal query one", "internal query two"))]
+        return ToolModelResponse("", calls, None, "tool_calls", None)
+
+    async def run_tool(query):
+        timeline.append(("tool", query))
+        return {"result": "ok"}
+
+    async def send(event, message):
+        timeline.append(("sent", str(message)))
+        return {"message_id": len(timeline) + 100}
+
+    memory = SimpleNamespace(search=AsyncMock(return_value=LongTermMemoryBundle([], [])),
+                             enqueue_ingestion=AsyncMock())
+    history = ShortTermMemoryService()
+    llm = SimpleNamespace(ainvoke_messages=invoke, model="deepseek-flash", trace_store=None)
+    agent = ChatAgent(llm, harness=Harness(history, tmp_path))
+    if tool_name:
+        agent.tools.register(AgentTool(tool_name, "search", {
+            "type": "object", "required": ["query"], "additionalProperties": False,
+            "properties": {"query": {"type": "string"}},
+        }, run_tool))
+    orch = ChatOrchestrator(short_term_memory=history, long_term_memory=memory, chat_agent=agent)
+    text = "神奈，丰川祥子三技能总伤害"
+    msg = Message(text)
+    fields = dict(time=1700000000, self_id=201, user_id=1, message_id=10, post_type="message",
+                  original_message=msg, message=msg, raw_message=text, font=0, sender={"nickname": "tester"})
+    event = (PrivateMessageEvent(message_type="private", sub_type="friend", **fields) if private else
+             GroupMessageEvent(message_type="group", sub_type="normal", group_id=20, **fields))
+    await chat._handle_message_event(SimpleNamespace(self_id="201", send=send), event, orch)
+    tools = [("tool", "internal query one"), ("tool", "internal query two")] if tool_name else []
+    expected = [("sent", "我先查查「丰川祥子三技能总伤害」相关的资料喵。")] if expected_notice else []
+    assert timeline == expected + tools + [("sent", "查到了。")]
+    assert model_calls == (2 if tool_name else 1)
 
 
 async def test_native_resume_and_tools(tmp_path):
