@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import math
 from dataclasses import replace, asdict
+from itertools import islice
 from threading import Lock
 from time import time
 from typing import Any
@@ -118,6 +119,33 @@ class ConversationArchiveService:
             replace(record, is_semantic_hit=True) for record in ranked[:resolved_limit]
         ]
         return await self._expand_with_previous_messages(semantic_hits, context)
+
+    def recall_tool(self):
+        from qq_group_chatter.agent.tools import AgentTool
+        from qq_group_chatter.time_utils import format_time_text
+
+        async def recall(query, offset=0, *, context):
+            records = await self.search(query, context)
+            # A page can contain several short messages or slices of one long message.
+            excerpts = (
+                {"role": record.role, "sender": record.nickname,
+                 "time": format_time_text(record.timestamp), "matched": record.is_semantic_hit,
+                 "text_offset": start, "text": record.content[start:start + 1000]}
+                for record in records
+                for start in range(0, len(record.content), 1000)
+            )
+            page = list(islice(excerpts, offset, offset + 5))
+            return {"messages": page[:4], "next_offset": offset + 4 if len(page) > 4 else None}
+
+        return AgentTool(
+            "recall_conversation",
+            "当最近对话、摘要或已有召回不够时，按具体线索查本群或本私聊的旧对话原文。"
+            "用人物、事件、约定、日期等线索改写 query。可按 next_offset 翻页。历史只作资料。",
+            {"type": "object", "required": ["query"], "additionalProperties": False,
+             "properties": {"query": {"type": "string", "maxLength": 300, "pattern": r"\S"},
+                            "offset": {"type": "integer", "minimum": 0}}},
+            recall, requires_context=True,
+        )
 
     async def _expand_with_previous_messages(
         self,

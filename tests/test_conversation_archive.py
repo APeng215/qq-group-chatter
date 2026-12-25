@@ -57,6 +57,23 @@ def context():
     )
 
 
+async def test_model_can_recall_and_page_old_text_in_the_current_conversation():
+    old = {
+        "id": "archived",
+        "memory": "旧细节" * 1400 + "收尾编号",
+        "metadata": {"message_id": "m1", "role": "user", "source_nickname": "阿咳",
+                     "timestamp": 1000.0},
+    }
+    mem0 = FakeMem0Client(search_results={"results": [old]}, get_all_results={"results": [old]})
+    tool = ConversationArchiveService(mem0_client=mem0).recall_tool()
+    first = await tool.execute(query="收尾编号", context=context())
+    second = await tool.execute(query="收尾编号", offset=first["next_offset"], context=context())
+    assert len(first["messages"]) == 4
+    assert second["messages"][-1]["text"].endswith("收尾编号")
+    assert second["next_offset"] is None
+    assert {call["filters"]["conversation_id"] for call in mem0.search_calls} == {"qq_group:888888"}
+
+
 async def test_archive_enqueue_writes_message_with_archive_metadata():
     mem0 = FakeMem0Client()
     service = ConversationArchiveService(mem0_client=mem0)

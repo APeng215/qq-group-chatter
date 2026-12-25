@@ -35,6 +35,11 @@ PATCH = """- id: persistent-bash
     enabled: false
 - id: plugin-package-inventory-deepseek
   disabled: true
+- id: compaction-basic
+  config:
+    thresholdRatio: 0.09
+    retainTokens: 8000
+    headroomTokens: 8192
 - insert:
     - id: qq-mcp
       name: '@deepseek-ai/dsh-mcp-client'

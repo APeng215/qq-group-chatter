@@ -16,6 +16,28 @@ from qq_group_chatter.services.deepseek_search import DeepSeekSearchClient
 from qq_group_chatter.services.short_term_memory import ShortTermMemoryService
 
 
+async def test_search_preview_can_be_expanded_without_losing_late_details():
+    url = "https://example.org/archive"
+    content = "甲" * 8000 + "第三页的校验词"
+
+    def backend(request):
+        if request.url.path.endswith("/search"):
+            return httpx.Response(200, json={"results": [{"url": url, "title": "资料", "content": content}]})
+        return httpx.Response(200, json={"title": "资料", "content": content})
+
+    search, fetch = DeepSeekSearchClient("test", transport=httpx.MockTransport(backend)).tools()
+    search_result = (await search.execute(query="校验词"))["results"][0]
+    assert search_result["url"] == url and len(search_result["content"]) == 900
+    assert search_result["truncated"]
+    pages = []
+    offset = 0
+    while offset is not None:
+        page = await fetch.execute(url=url, offset=offset)
+        pages.append(page["content"])
+        offset = page["next_offset"]
+    assert len(pages) == 3 and "".join(pages) == content
+
+
 @pytest.mark.parametrize("case", [
     "mixed", "field", "missing", "invalid_notice", "bad_query", "multi", "fetch",
     "private", "chat", "send_failed",

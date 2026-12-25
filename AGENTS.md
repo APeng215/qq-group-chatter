@@ -52,7 +52,7 @@
 
 - 长期记忆不按用户或会话的记录总数淘汰旧记忆，也不按单条消息限制有效写操作次数。保留事实校验、去重和明确的纠正、删除操作。检索条数与存储容量分开管理。
 
-- 短期记忆：`qq_group_chatter/services/short_term_memory.py`，按 `conversation_id` 保存最近消息；默认每会话在内存和 `.mem0/short-term-memory.jsonl` 持久化文件里保留 1000 条，检索默认读取最近 100 条（Harness 首次补入全部现存短期消息，此后按游标补入），可通过 `SHORT_TERM_MEMORY_PROMPT_MESSAGES` 调整。
+- 短期记忆：`qq_group_chatter/services/short_term_memory.py`，按 `conversation_id` 保存最近消息；默认每会话在内存和 `.mem0/short-term-memory.jsonl` 持久化文件里保留 1000 条，检索默认读取最近 100 条（Harness 首次补入全部现存短期消息，此后按游标补入，原生压缩按模型窗口比例提前触发，目标保留最近约 8,000 个估算 token），可通过 `SHORT_TERM_MEMORY_PROMPT_MESSAGES` 调整。
 - 短期主键：
   - 群聊：`qq_group:{group_id}`
   - 私聊：`qq_private:{user_id}`
@@ -81,7 +81,7 @@
 - 归档写入 `infer=False`，只存原始消息和元数据，不依赖 Mem0 内部 LLM 自动推理。
 - 归档 user_id 使用 `qq_archive:{conversation_id}`；Mem0 查询仍必须带 `user_id`，并同时带 `conversation_id` 和 `archive_type="conversation_message"` 过滤。
 - 默认每会话最多保留 `CONVERSATION_ARCHIVE_MAX_MESSAGES_PER_CONVERSATION=5000` 条；超过后按最旧消息裁剪。不要在机器人运行时直接删除 `.mem0/`。
-- 归档召回默认 `CONVERSATION_ARCHIVE_TOP_K=5`、`CONVERSATION_ARCHIVE_CANDIDATE_K=20`，再按语义分和时间衰减重排。
+- 聊天模型可用 recall_conversation 按需检索当前会话的较早原话，支持分页。归档召回默认 `CONVERSATION_ARCHIVE_TOP_K=5`、`CONVERSATION_ARCHIVE_CANDIDATE_K=20`，再按语义分和时间衰减重排。
 - 归档可以包含 assistant 原始回复；这只用于聊天上下文和 planner 指代理解，不能让 planner 仅凭历史归档创建、更新或删除长期记忆。
 
 ## DeepSeek 和 Mem0
@@ -107,7 +107,7 @@
 - Python 工厂 `module:factory` 返回 AgentTool 或其列表；MCP 支持 stdio / streamable_http，随应用生命周期管理。安装和启用由管理员负责。
 - DeepSeek Search/Fetch 分别调用 `/v1/tools/search` 和 `/v1/tools/fetch`，复用 `DEEPSEEK_API_KEY`；生产链路不依赖 Tavily、不自动回退。
 - `WEB_SEARCH_ENABLED=true` 默认注册 web_search/web_fetch；search count 默认 5、need_content=true；查询 1–128 字符。
-- 搜索正文默认每条 8000 字符，Fetch 正文默认 20000 字符，截断需标记；工具结果保留 URL 便于抓取，最终回复默认不展示 URL。
+- 搜索后端原始正文默认最多每条 8000 字符，模型优先看每条 900 字符预览；缺少 URL 时尽量保留更多。网页正文默认每页 4000 字符，可用 next_offset 继续，保留 URL 和截断标记，最终回复默认不展示 URL。
 - 搜索和工具结果不作为长期记忆事实来源；过程提示不入聊天记忆；最终回复发送成功后才记录。
 - 群聊默认支持文字任意位置提及“神奈”；`CHAT_KEYWORD_TRIGGER_ENABLED=false` 关闭关键词响应，保留 @、机器人引用和私聊行为；重启生效。
 

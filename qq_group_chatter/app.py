@@ -339,6 +339,8 @@ def create_default_application(
     conversation_archive = create_default_conversation_archive_service(
         mem0_client=conversation_archive_mem0_client or mem0_client
     )
+    if conversation_archive is not None:
+        tools.register(conversation_archive.recall_tool())
     image_service = create_default_image_service()
     history = create_default_short_term_memory_service()
     stickers = None

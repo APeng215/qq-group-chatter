@@ -150,6 +150,7 @@ PUBLIC = {
         "fd4decae4314a368b9b4814f4e62766f3c50d238"
     ],
     "qq_group_chatter/agent/harness.py": [
+        "e211ca033f967b1002719647391b3b4a7c3a0284",
         "99b0fb8db7736438e44d634c58c69d048144d2bf",
         "e3f8363d3c83baac4213bf2786784e076f98b875",
         "930f3c5829e93b91d029c2b6973f048c9fd82589",
@@ -192,6 +193,7 @@ PUBLIC = {
         "7ce26d3a4421ff282949b31804a813f3a94921e7"
     ],
     "qq_group_chatter/app.py": [
+        "87165360d6272e761fb5344bd7252a8497fb328d",
         "14507eb6129bae315e0c96af055211513fb3b8d9",
         "14ad2f3305c6f26f8b39b307003d89b5d52beffb",
         "1eeededea86cf26c78fc84ee4e555d29987acfc2",
@@ -395,6 +397,7 @@ PUBLIC = {
         "f43b7b711a3ffad9f88d4da085eade0b5e20a52e"
     ],
     "qq_group_chatter/services/conversation_archive.py": [
+        "b5b6139927dda9dcf7e59f2e8725ee94264825c0",
         "1e461049e2ae9d588a278d6f88a59f7ea9ce3917",
         "494cdb4a833c75471ae744e0ed9db48745103f66",
         "7845b492c5666f14face82367a04aa1703b07b33",
@@ -405,6 +408,7 @@ PUBLIC = {
         "ff6850c2b45e3d8823569737d92eeb9f3aa882e0"
     ],
     "qq_group_chatter/services/deepseek_search.py": [
+        "16b984300dddb2d4875f81405d2a99b9d7525722",
         "7df24e01aa4182eca8e235781649ad6ccb429aed",
         "95d02a38baa6e548147970059f077a26c1b960d1"
     ],
