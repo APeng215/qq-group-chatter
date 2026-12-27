@@ -504,7 +504,7 @@ async def test_send_reply_logs_error_and_does_not_record_when_send_fails(monkeyp
     orchestrator = FakeOrchestrator()
     recorded_errors = []
     monkeypatch.setattr(
-        "qq_group_chatter.plugins.chat.record_error",
+        "qq_group_chatter.services.reply_delivery.record_error",
         lambda stage, exc: recorded_errors.append({"stage": stage, "exc": exc}),
     )
 

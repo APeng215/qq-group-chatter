@@ -142,6 +142,7 @@ class ConversationContext:
     quoted_message: QuotedMessage | None = None
     wake_keyword: str | None = None
     keyword_only: bool = False
+    scheduled_task_id: str | None = None
 
 
 @dataclass(frozen=True)

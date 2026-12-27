@@ -164,7 +164,9 @@ class ChatOrchestrator:
             log_fields=conversation_log_fields(context),
         ):
             try:
-                await self.record_user_message(context=context, user_message=content, attachments=attachments)
+                # A timer resumes the chat without manufacturing a QQ message or memory fact.
+                if context.scheduled_task_id is None:
+                    await self.record_user_message(context=context, user_message=content, attachments=attachments)
                 started = perf_counter()
                 short_term_messages = await self._short_term_memory.get_recent(
                     context.conversation_id,

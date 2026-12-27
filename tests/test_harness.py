@@ -157,7 +157,7 @@ async def test_schedule_refresh_and_legacy_history(tmp_path):
 
     llm = SimpleNamespace(ainvoke_messages=invoke, model="deepseek-flash", trace_store=None)
     agent = ChatAgent(llm, harness=Harness(history, tmp_path))
-    scheduler = ScheduledTasks(llm=llm, tools=agent.tools, record_sent_message=None, path=tmp_path/"tasks.json")
+    scheduler = ScheduledTasks(orchestrator=None, path=tmp_path/"tasks.json")
     agent.tools.register(scheduler.tool())
     for i in range(130):
         await history.add_message(ChatMessage("qq_group:1", "user", "legacy-" + str(i), "2", "t", str(i), time()))

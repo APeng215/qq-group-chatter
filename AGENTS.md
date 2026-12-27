@@ -102,7 +102,7 @@
 
 - 神奈讨论代码时可静默使用 project_source。仅维护者按 [源码查阅说明](docs/source-browser.md) 审核并登记公开版本，RSI 不自动扩展清单。
 
-- 工具注册在 `qq_group_chatter/agent/tools.py`。生产主聊天统一由 `agent/harness.py` 续接 DeepSeek Harness 会话，`agent/harness_bridge.py` 接入现有 LLM 和工具。定时生成使用 `services/scheduled_generation.py` 的独立只读流程；不引入 LangGraph/checkpointer，不把 Mem0 注册为工具。
+- 工具注册在 `qq_group_chatter/agent/tools.py`。生产主聊天统一由 `agent/harness.py` 续接 DeepSeek Harness 会话，`agent/harness_bridge.py` 接入现有 LLM 和工具。所有定时任务到期后通过同一个 ChatOrchestrator 和 Harness 恢复原会话；不引入 LangGraph/checkpointer，不把 Mem0 注册为工具。
 - `tools.json` 为本地配置，使用 `AGENT_TOOLS_CONFIG` 指定路径；提交示例为 `tools.example.json`，凭据只允许 `${ENV_VAR}` 引用。
 - Python 工厂 `module:factory` 返回 AgentTool 或其列表；MCP 支持 stdio / streamable_http，随应用生命周期管理。安装和启用由管理员负责。
 - DeepSeek Search/Fetch 分别调用 `/v1/tools/search` 和 `/v1/tools/fetch`，复用 `DEEPSEEK_API_KEY`；生产链路不依赖 Tavily、不自动回退。
@@ -112,7 +112,7 @@
 - 群聊默认支持文字任意位置提及“神奈”；`CHAT_KEYWORD_TRIGGER_ENABLED=false` 关闭关键词响应，保留 @、机器人引用和私聊行为；重启生效。
 
 - 除群聊每轮首次联网搜索的等待语外，所有工具（包括单独抓取网页）静默执行，不向 QQ 播报调用过程、参数或内部错误。保留本地 trace 和实际动作。
-- 定时任务由 `services/scheduled_tasks.py` 管理，随应用启动和停止。同一机器人同群的待办全群共享，所有群成员均可查看、创建、修改和取消。不同群、不同机器人和各人私聊分别隔离，按北京时间执行。延时生成只允许指定只读工具，不得开放写操作、递归调度或外部插件。
+- 定时任务由 `services/scheduled_tasks.py` 管理，随应用启动和停止。同一机器人同群的待办全群共享，所有群成员均可查看、创建、修改和取消。不同群、不同机器人和各人私聊分别隔离，按北京时间执行。创建时由模型结合前文编写独立执行提示词，除指定文案外不照抄用户发言。所有提醒都在到期时走正常聊天模型和工具，保留各工具本身的身份权限校验。执行前先持久化领取，调度事件不作为真人消息写入记忆或授权确认。
 
 ## 可观测性
 

@@ -383,8 +383,7 @@ def create_default_application(
         tools.register(tool)
     weather = Weather(record_sent_message=orchestrator.record_sent_message, llm=resolved_chat_llm)
     tools.register(weather.tool())
-    scheduled_tasks = ScheduledTasks(llm=resolved_chat_llm, tools=tools,
-        record_sent_message=orchestrator.record_sent_message)
+    scheduled_tasks = ScheduledTasks(orchestrator=orchestrator)
     tools.register(scheduled_tasks.tool())
     return ChatBotApplication(
         scheduled_tasks=scheduled_tasks,

@@ -58,12 +58,17 @@ def digest(text):
     return sha256(text.encode()).hexdigest()
 
 
+def history_anchor(item):
+    return digest(str((item.role, item.message_id, item.timestamp, item.content)))
+
+
 def delta(history, context, cursor):
     new = []
     for item in history:
         if item.role == "user" and item.message_id == context.message_id:
             break
-        if item.role == "user" and digest(str(item.message_id)) == cursor.get("message"):
+        if ((item.role == "user" and digest(str(item.message_id)) == cursor.get("message"))
+                or (cursor.get("anchor") and history_anchor(item) == cursor["anchor"])):
             new.clear()
         else:
             new.append(item)
@@ -123,9 +128,11 @@ class Harness:
             prompt = "\n".join([
                 f"conversation_type: {context.conversation_type}",
                 "补充的历史消息（仅供参考）：" + _format_short_term_history(new) if new else "",
-                "当前时间：" + current_time_text(), "当前发言者：" + _format_current_speaker(context),
+                "当前时间：" + current_time_text(),
+                ("定时任务委托人：" if context.scheduled_task_id else "当前发言者：") + _format_current_speaker(context),
                 "当前消息指向：" + _format_addressed_to_bot(context),
                 _format_quoted_message(context, history),
+                "当前定时触发：" + user_message if context.scheduled_task_id else
                 "当前用户消息：" + _format_current_user_message(context, user_message)])
             bridge = TurnBridge(agent, context, prompt, transient, image_snapshot, on_search_start, browser)
             patch = directory / "qq.yml"
@@ -170,8 +177,11 @@ class Harness:
                     parts = [digest(mention_text(p.strip())) for p in
                              re.split(r"\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*", answer) if p.strip()]
                     tmp = path.with_suffix(".tmp")
-                    tmp.write_text(json.dumps(dict(session=sid, message=digest(str(context.message_id)),
-                                                   parts=parts)), encoding="utf8")
+                    # Timers have no user message in short-term memory. Resume after
+                    # the actual last item observed, including intervening bystanders.
+                    position = ({"anchor": history_anchor(history[-1]) if history else None}
+                                if context.scheduled_task_id else {"message": digest(str(context.message_id))})
+                    tmp.write_text(json.dumps(dict(session=sid, parts=parts, **position)), encoding="utf8")
                     tmp.replace(path)
                     log_event("agent_decision", decision="reply", trace_id=bridge.trace_id, executions=bridge.executions)
                     log_event("harness_turn", resumed=bool(cursor), appended=len(new), calls=bridge.models,
