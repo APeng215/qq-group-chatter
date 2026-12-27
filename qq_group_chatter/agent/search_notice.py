@@ -24,21 +24,9 @@ def clean_notice(value: object) -> str | None:
 
 
 class SearchNotice:
-    def __init__(self, context, sender, user_message=""):
+    def __init__(self, context, sender):
         self.sender = sender if getattr(context, "conversation_type", None) == "group" else None
-        self.user_message = user_message
         self.text = None
-
-    def fallback(self):
-        # Quote only the public request. Search parameters can contain recalled context.
-        topic = " ".join(self.user_message.split()).strip(" ，,：:！!？?")
-        topic = topic.removeprefix("神奈").strip(" ，,：:！!？?")
-        if len(topic) >= 4 and not re.search(
-            r"https?://|www\.|\d{7,}|[\[\]{}<>@]|密码|令牌|token|api.?key", topic, re.I
-        ):
-            excerpt = topic[:24] + ("…" if len(topic) > 24 else "")
-            return f"我先查查「{excerpt}」相关的资料喵。"
-        return "我先查一下相关资料，等我一下喵。"
 
     def describe(self, definitions, name="web_search"):
         # Definitions are request-local, but the original parameter schema is shared.
@@ -51,11 +39,11 @@ class SearchNotice:
                 fn["parameters"] = {**schema, "properties": {
                     **schema.get("properties", {}),
                     "notice": {"type": "string", "description":
-                        "若无法同时输出正文，在这里写本轮首次搜索前的简短等待语。"},
+                        "本轮首次搜索前给群友的一句接话，像平时聊天一样短，顺着话题说。"},
                 }}
                 fn["description"] += (
-                    "本轮第一次调用时，在同一响应的正文中用神奈的口吻，结合当前话题自然地说一句简短的等待语。"
-                    "无法同时输出正文时改填 notice，二选一。不要预告结论、暴露工具或复述参数，不要单独回复等待语。"
+                    "本轮第一次调用时顺着群友的话接一句，优先填 notice，也可以放在同一响应的正文，二选一。"
+                    "能说短就说短，别套用客服话术，别照念问题，别硬加称呼或语气词。不要预告结论或单独回复等待语。"
                 )
 
     def prepare(self, reply, name="web_search"):
@@ -88,7 +76,7 @@ class SearchNotice:
         text = self.text if self.text != args.get("query") else None
         try:
             async with asyncio.timeout(2):
-                result = sender(text or self.fallback())
+                result = sender(text or "我看看啊。")
                 if inspect.isawaitable(result):
                     await result
             log_event("search_notice_sent", mode="model" if text else "fallback")

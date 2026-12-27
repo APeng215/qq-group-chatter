@@ -65,7 +65,7 @@ async def test_first_search_notice_without_model_notice(tmp_path, monkeypatch, p
              GroupMessageEvent(message_type="group", sub_type="normal", group_id=20, **fields))
     await chat._handle_message_event(SimpleNamespace(self_id="201", send=send), event, orch)
     tools = [("tool", "internal query one"), ("tool", "internal query two")] if tool_name else []
-    expected = [("sent", "我先查查「丰川祥子三技能总伤害」相关的资料喵。")] if expected_notice else []
+    expected = [("sent", "我看看啊。")] if expected_notice else []
     assert timeline == expected + tools + [("sent", "查到了。")]
     assert model_calls == (2 if tool_name else 1)
 

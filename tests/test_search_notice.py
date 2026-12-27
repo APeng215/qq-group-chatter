@@ -109,7 +109,7 @@ async def test_search_from_qq_event(tmp_path, monkeypatch, case):
 
     expected = [wait] if case in ("mixed", "field", "multi", "send_failed") else []
     if case in ("missing", "invalid_notice"):
-        expected.append("我先查查「今晚流星雨几点开始」相关的资料喵。")
+        expected.append("我看看啊。")
     if case == "fetch":
         expected.append(("fetch", {"url": url}))
     elif case not in ("chat", "bad_query"):

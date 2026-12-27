@@ -91,13 +91,13 @@ class LocalServer(uvicorn.Server):
 
 
 class TurnBridge:
-    def __init__(self, agent, context, prompt, transient, images, notice, browser=None, *, user_message=""):
+    def __init__(self, agent, context, prompt, transient, images, notice, browser=None):
         self.llm, self.registry, self.limits = agent._llm, agent.tools, agent.limits
         self.browser = browser
         if browser:
             self.registry = browser.bind(self.registry)
         self.context, self.prompt, self.transient = context, prompt, transient
-        self.images, self.notice = images, SearchNotice(context, notice, user_message)
+        self.images, self.notice = images, SearchNotice(context, notice)
         self.key = secrets.token_hex(32)
         self.models = self.executions = 0
         self.cache = {}

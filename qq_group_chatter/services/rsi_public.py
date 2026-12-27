@@ -150,6 +150,7 @@ PUBLIC = {
         "fd4decae4314a368b9b4814f4e62766f3c50d238"
     ],
     "qq_group_chatter/agent/harness.py": [
+        "9aa4ca48d87ce988ee8a797e2bdebbd67a7f0809",
         "e211ca033f967b1002719647391b3b4a7c3a0284",
         "99b0fb8db7736438e44d634c58c69d048144d2bf",
         "e3f8363d3c83baac4213bf2786784e076f98b875",
@@ -161,6 +162,7 @@ PUBLIC = {
         "fec9f475a8b079566ede16c94df4894356dcb9a9"
     ],
     "qq_group_chatter/agent/harness_bridge.py": [
+        "b7c32065105d03729b7933e3eaa11e7adf8832d4",
         "84ab7a2c7895dff2fbfb074168f6def8357a9efa",
         "d4d990dad97f3af35dd6c510cbae789ff3e86e03",
         "42d36e07e866a26fbdc708ce7032ffa0da2c4230",
@@ -184,6 +186,7 @@ PUBLIC = {
         "1ba38df2f197d2aa8037c265ed508ccf62d75d72"
     ],
     "qq_group_chatter/agent/search_notice.py": [
+        "84caa69bfe7be04adb800e225084da36664680d0",
         "a836e347eb671a0aa46c556c19980e5a1a50f02e",
         "25527bb9998e1bddda7be3efc0dde63df6c739c2"
     ],
