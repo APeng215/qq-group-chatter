@@ -266,6 +266,7 @@ class ChatOrchestrator:
             message_id=context.message_id,
             timestamp=context.timestamp,
             attachments=prepared,
+            qq_resources=context.qq_resources,
             reply_to_message_id=context.reply_to_message_id,
             mentioned_user_ids=context.mentioned_user_ids,
             quoted_message=context.quoted_message,

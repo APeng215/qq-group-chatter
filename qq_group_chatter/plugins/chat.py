@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from time import time, perf_counter
 from uuid import uuid4
+from qq_group_chatter.services.qq_segments import describe, resources
 from qq_group_chatter.services.mentions import mention_error
 from qq_group_chatter.services.reply_delivery import reply_lock, send_parts
 from qq_group_chatter.services.group_keywords import KEYWORD_ENABLED as CHAT_KEYWORD_TRIGGER_ENABLED, group_keywords
@@ -175,10 +176,13 @@ def _enrich_context(context, event):
                 mentions.append(uid)
     reply = getattr(event, "reply", None)
     quote = None
+    quoted_resources = []
     if reply is not None and context.reply_to_message_id:
         message = _segment_value(reply, "message")
         sender = _segment_value(reply, "sender")
         if message is not None:
+            if context.conversation_type == "group":
+                quoted_resources = resources(message)
             quote = QuotedMessage(context.reply_to_message_id, _segments_text(message),
                 _optional_event_text(_segment_value(sender, "user_id")),
                 _optional_event_text(_segment_value(sender, "card") or _segment_value(sender, "nickname")))
@@ -187,7 +191,11 @@ def _enrich_context(context, event):
         if word and word != "卫戍集结":
             bare = text.strip(" ，。！？、,.!?~～…") == word.strip(" ，。！？、,.!?~～…")
             context = replace(context, wake_keyword=word, keyword_only=bare)
-    return replace(context, mentioned_user_ids=mentions, quoted_message=quote)
+    segments = getattr(event, "original_message", None) or getattr(event, "message", None) or []
+    current = resources(segments) if context.conversation_type == "group" else []
+    return replace(context, mentioned_user_ids=mentions, quoted_message=quote,
+                   quoted_resources=quoted_resources,
+                   qq_resources=[dict(item, bot=context.bot_user_id) for item in current])
 
 
 def _optional_event_text(value) -> str | None:
@@ -240,11 +248,12 @@ def _segments_text(segments, *, bot_user_id=None) -> str:
                 parts.append("[提及全体成员]")
             elif uid.isdecimal():
                 parts.append(f"[提及用户 QQ:{uid}]")
+        elif segment_type in ("face", "file", "forward", "json", "xml"):
+            parts.append(describe(segment_type, data))
         elif segment_type == "reply":
             continue
         else:
-            kind = {"record": "语音", "video": "视频", "file": "文件", "forward": "合并转发",
-                    "json": "卡片", "xml": "卡片", "face": "QQ表情"}.get(segment_type, "非文字消息")
+            kind = {"record": "语音", "video": "视频"}.get(segment_type, "非文字消息")
             parts.append(f"[{kind}：内容未读取]")
     return " ".join(parts).strip()
 

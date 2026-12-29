@@ -134,7 +134,7 @@ class Harness:
                 _format_quoted_message(context, history),
                 "当前定时触发：" + user_message if context.scheduled_task_id else
                 "当前用户消息：" + _format_current_user_message(context, user_message)])
-            bridge = TurnBridge(agent, context, prompt, transient, image_snapshot, on_search_start, browser)
+            bridge = TurnBridge(agent, context, prompt, transient, image_snapshot, on_search_start, browser, history)
             patch = directory / "qq.yml"
             patch.write_text(PATCH, encoding="utf8")
             async with AsyncExitStack() as stack:

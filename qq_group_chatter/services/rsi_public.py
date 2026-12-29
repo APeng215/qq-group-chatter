@@ -1,6 +1,18 @@
 """Approved regular-file Git blobs per path. See docs/source-browser.md."""
 
 PUBLIC = {
+    "qq_group_chatter/services/qq_segments.py": [
+        "00817f91b80b6729ec0258aaf7b87dd2c1806fe9"
+    ],
+    "qq_group_chatter/services/qq_faces.py": [
+        "0969a038cd91d1e03960f49e4bb3104789196b39"
+    ],
+    "qq_group_chatter/services/document_text.py": [
+        "d884557be1567ced6c8ac44ff4196b9966539648"
+    ],
+    "qq_group_chatter/agent/qq_materials.py": [
+        "51e137392e953f9bce3a5d74bd0ce21328cab67b"
+    ],
     "qq_group_chatter/agent/qq_avatars.py": [
         "7b0608c88f35f189a16d557b8ec0b20744baaa17"
     ],
@@ -72,6 +84,7 @@ PUBLIC = {
         "a2e7e3a28d25a0057f8b085834afa9c11127b29e"
     ],
     "pyproject.toml": [
+        "c55e0ebf63bd37c9d8e52b1094553afeb668a02e",
         "58e9e627b563c2c22ed7866355041322632d2b89",
         "29a1fdc211bcbdb71ae275403d1e31f5e4fa4d79",
         "4be3aaa4ca26be92ad05475cc45900d0aa4ac314",
@@ -153,6 +166,7 @@ PUBLIC = {
         "fd4decae4314a368b9b4814f4e62766f3c50d238"
     ],
     "qq_group_chatter/agent/harness.py": [
+        "4b2cda0ca037b85efc4d03c884aca0858c064b91",
         "dc9f1423e8e029d7336647cf5fc961229a9c2780",
         "9aa4ca48d87ce988ee8a797e2bdebbd67a7f0809",
         "e211ca033f967b1002719647391b3b4a7c3a0284",
@@ -166,6 +180,7 @@ PUBLIC = {
         "fec9f475a8b079566ede16c94df4894356dcb9a9"
     ],
     "qq_group_chatter/agent/harness_bridge.py": [
+        "cdce06fe1082f7ccb10c84e70639a0e2d3cc6ac9",
         "9b2991fbf44ec64f9721fb62d9edd19e99503e47",
         "b7c32065105d03729b7933e3eaa11e7adf8832d4",
         "84ab7a2c7895dff2fbfb074168f6def8357a9efa",
@@ -288,6 +303,7 @@ PUBLIC = {
         "36bb2ede69d3a9143a4f1014b0dcb19064e11ea2"
     ],
     "qq_group_chatter/models.py": [
+        "8090167c0f87de127d6cebf6a9e223d8bbcbd8bf",
         "ea4bfe7883ee51e5f41749b371235ed27b997a7e",
         "7f8c02732357968a4b8b69fbc46281f860711130",
         "0643486974402ae6470d49b3f993508b5b8b4f38",
@@ -333,6 +349,7 @@ PUBLIC = {
         "8a50b1b9fd88bb9e3a5cadf2725032dd093aae44"
     ],
     "qq_group_chatter/orchestrator.py": [
+        "a3bf8a082c899a68402d65d3206b01676579269a",
         "df7fb7e26dd7338e2cd984e0b9a36ccb36f52269",
         "04200f53443c2a800deacaa48b8c0637175de90f",
         "119d5187b931a50ec187c08ed64f4710a1ab2a24",
@@ -363,6 +380,7 @@ PUBLIC = {
         "0ddc691bd73e1cc05113995978a45b1bf4869603"
     ],
     "qq_group_chatter/plugins/chat.py": [
+        "b7aa43cd2723de90ee9e08ae42c298937f22accc",
         "fee5fffd77acc81e2e9220b5d8432c40e8606582",
         "b6ce4e6cb1a3fc12999dd27ef153154f6165d5e6",
         "f89d3bc8058f5437cf12eb95c2c7a891041f6861",
@@ -543,6 +561,7 @@ PUBLIC = {
         "f735212ed0ed9bcb0ac3295ebbf6b961679d890a"
     ],
     "qq_group_chatter/services/short_term_memory.py": [
+        "a01013bc6196ccdedc26bc5d001341cff2cc868c",
         "0615533538c463884782c40d20b79af5336617d7",
         "117b5593a262128a8052cfd9644c48e2e4b953d4",
         "226f7a4332f31d9e0462ef8d6e5217944c736f1e",
@@ -585,6 +604,7 @@ PUBLIC = {
         "6450a8093a3b0222421f505ed7a4896d692b756d"
     ],
     "docs/web-pictures.md": [
+        "0a2f695c6623973483e413b01e784986f8dc5b1b",
         "eee3316cd4162e8112c8ffa59b7b643979b884ea",
         "eb46536ca97d6c9deacad12fff66b5806241da40",
     ],
@@ -592,6 +612,7 @@ PUBLIC = {
         "6047b24e3a1a5c637debbb4b327d82fcbc09760e",
     ],
     "qq_group_chatter/agent/web_pictures.py": [
+        "fbe35580418eb51e9d4d9ccd0922341917cd0222",
         "85cff14bc5d646f95a8600312f8759649ca53760",
         "7108fb51e3abde125be36df17bb45b898dbf6738",
     ],

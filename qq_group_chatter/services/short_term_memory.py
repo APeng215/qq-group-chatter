@@ -88,6 +88,7 @@ def _loads_message(line: str) -> ChatMessage | None:
             message_id=_optional_text(data.get("message_id")),
             timestamp=float(data["timestamp"]),
             attachments=[ImageAttachment(**item) for item in data.get("attachments", [])],
+            qq_resources=data.get("qq_resources", []),
             reply_to_message_id=data.get("reply_to_message_id"),
             mentioned_user_ids=data.get("mentioned_user_ids", []),
             quoted_message=QuotedMessage(**data["quoted_message"]) if data.get("quoted_message") else None,

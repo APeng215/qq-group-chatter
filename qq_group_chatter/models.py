@@ -143,6 +143,8 @@ class ConversationContext:
     wake_keyword: str | None = None
     keyword_only: bool = False
     scheduled_task_id: str | None = None
+    qq_resources: list[dict] = field(default_factory=list)
+    quoted_resources: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -158,6 +160,7 @@ class ChatMessage:
     reply_to_message_id: str | None = None
     mentioned_user_ids: list[str] = field(default_factory=list)
     quoted_message: QuotedMessage | None = None
+    qq_resources: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

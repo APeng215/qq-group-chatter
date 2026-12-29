@@ -91,11 +91,18 @@ class LocalServer(uvicorn.Server):
 
 
 class TurnBridge:
-    def __init__(self, agent, context, prompt, transient, images, notice, browser=None):
+    def __init__(self, agent, context, prompt, transient, images, notice, browser=None, history=()):
         self.llm, self.registry, self.limits = agent._llm, agent.tools, agent.limits
         self.browser = browser
         if browser:
             self.registry = browser.bind(self.registry)
+        if context.conversation_type == "group" and context.bot_user_id and "group_member_info" in self.registry.tools:
+            from .qq_materials import GroupMaterials
+            from .tools import ToolRegistry
+            if not browser:
+                self.registry = ToolRegistry()
+                self.registry.tools.update(agent.tools.tools)
+            self.registry.register(GroupMaterials(context, history, browser.web if browser else None).tool())
         self.context, self.prompt, self.transient = context, prompt, transient
         self.images, self.notice = images, SearchNotice(context, notice)
         self.key = secrets.token_hex(32)
