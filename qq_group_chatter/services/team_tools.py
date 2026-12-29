@@ -69,8 +69,6 @@ class TeamTools:
                 member = next((m for m in available if str(m.get("user_id")) == user_id), None)
                 if member is None:
                     return {"error": "not_a_group_member"}
-                if len(members) >= 20 and user_id not in members:
-                    return {"error": "roster_full", "message": "每群名单最多20人。"}
                 members[user_id] = str(member.get("card") or member.get("nickname") or user_id)[:200]
             elif action == "remove":
                 members.pop(user_id, None)

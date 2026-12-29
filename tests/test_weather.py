@@ -103,3 +103,14 @@ async def test_invalid_weather_reply_uses_source_free_fallback(service, raw):
     service.llm.ainvoke.return_value = raw
     text = await service.compose({"杭州": weather.Forecast("晴", 5, 15, 0)}, "2026-12-13")
     assert "5～15℃" in text and " 0%" in text and "来源" not in text and "Open-Meteo" not in text
+
+
+async def test_custom_schedule_keeps_opt_in_and_reserves_per_minute(service, monkeypatch):
+    await service.configure(context=ctx(), action="add", city="杭州")
+    assert not (await service.configure(context=ctx(), action="schedule", cron="0 8,17 * * 1-5"))["enabled"]
+    await service.configure(context=ctx(), action="enable")
+    bot = service.bot_provider("9")
+    for day, hour in [(12, 8), (14, 8), (14, 8), (14, 9), (14, 17)]:
+        monkeypatch.setattr(weather, "now", lambda: datetime(2026, 12, day, hour))
+        await service.tick()
+    assert bot.call_api.await_count == 2

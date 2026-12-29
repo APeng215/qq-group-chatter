@@ -36,7 +36,7 @@
 9. 把 assistant 回复写入短期记忆和原始对话语义归档
 10. 携带本轮长期记忆查询快照和原始对话语义归档快照，投递用户消息到长期记忆后台 ingestion
 
-聊天使用单 Agent 工具调用循环；ChatAgent 自主决定直接回复或调用 Python/MCP 工具，程序执行并回传结果后继续判断。搜索通过 DeepSeek Search/Fetch 工具完成，群聊首次有效 web_search 先发一句等待语。优先用同一模型响应生成的内容，缺失时用一句简短口语接话。无需额外调用模型。默认不限制模型请求和工具执行次数（`AGENT_MAX_MODEL_CALLS=0`、`AGENT_MAX_TOOL_CALLS=0`）；正整数可恢复次数限制。单工具仍为 20 秒、整轮 120 秒。
+聊天使用单 Agent 工具调用循环；ChatAgent 自主决定直接回复或调用 Python/MCP 工具，程序执行并回传结果后继续判断。搜索通过 DeepSeek Search/Fetch 工具完成，群聊首次有效 web_search 先发一句等待语。优先用同一模型响应生成的内容，缺失时用一句简短口语接话。无需额外调用模型。默认不限制模型请求和工具执行次数（`AGENT_MAX_MODEL_CALLS=0`、`AGENT_MAX_TOOL_CALLS=0`）；正整数可恢复次数限制。默认普通工具 20 秒，浏览、文件和模型相关慢工具 55 秒。Harness 连续 120 秒无新操作进展超时，缓存命中和重复调用不续期。
 
 长期记忆 planner 的事实来源只看本轮用户消息（文字及实际发送的本轮图片）；短期上下文及历史图片、原始对话语义归档和 assistant 回复只允许作为指代、确认、拒绝、限定上下文，不能作为独立记忆事实来源。长期记忆只保存文字，不保存图片或图片引用。
 
@@ -80,7 +80,7 @@
 - 默认使用独立 Mem0 命名空间和本地存储：collection 前缀 `qq_group_chatter_archive`，向量库 `.mem0/qdrant-archive`，历史库 `.mem0/archive-history.db`。不要和长期记忆的 `.mem0/qdrant` 混为同一个逻辑库。
 - 归档写入 `infer=False`，只存原始消息和元数据，不依赖 Mem0 内部 LLM 自动推理。
 - 归档 user_id 使用 `qq_archive:{conversation_id}`；Mem0 查询仍必须带 `user_id`，并同时带 `conversation_id` 和 `archive_type="conversation_message"` 过滤。
-- 默认每会话最多保留 `CONVERSATION_ARCHIVE_MAX_MESSAGES_PER_CONVERSATION=5000` 条；超过后按最旧消息裁剪。不要在机器人运行时直接删除 `.mem0/`。
+- 默认每会话最多保留 `CONVERSATION_ARCHIVE_MAX_MESSAGES_PER_CONVERSATION=100000` 条；超过后按最旧消息裁剪。不要在机器人运行时直接删除 `.mem0/`。
 - 聊天模型可用 recall_conversation 按需检索当前会话的较早原话，支持分页。归档召回默认 `CONVERSATION_ARCHIVE_TOP_K=5`、`CONVERSATION_ARCHIVE_CANDIDATE_K=20`，再按语义分和时间衰减重排。
 - 归档可以包含 assistant 原始回复；这只用于聊天上下文和 planner 指代理解，不能让 planner 仅凭历史归档创建、更新或删除长期记忆。
 
@@ -106,7 +106,7 @@
 - `tools.json` 为本地配置，使用 `AGENT_TOOLS_CONFIG` 指定路径；提交示例为 `tools.example.json`，凭据只允许 `${ENV_VAR}` 引用。
 - Python 工厂 `module:factory` 返回 AgentTool 或其列表；MCP 支持 stdio / streamable_http，随应用生命周期管理。安装和启用由管理员负责。
 - DeepSeek Search/Fetch 分别调用 `/v1/tools/search` 和 `/v1/tools/fetch`，复用 `DEEPSEEK_API_KEY`；生产链路不依赖 Tavily、不自动回退。
-- `WEB_SEARCH_ENABLED=true` 默认注册 web_search/web_fetch；search count 默认 5、need_content=true；查询 1–128 字符。
+- `WEB_SEARCH_ENABLED=true` 默认注册 web_search/web_fetch；search count 由模型按需指定，默认 5、need_content=true；查询 1–128 字符。
 - 搜索后端原始正文默认最多每条 8000 字符，模型优先看每条 900 字符预览；缺少 URL 时尽量保留更多。网页正文默认每页 4000 字符，可用 next_offset 继续，保留 URL 和截断标记，最终回复默认不展示 URL。
 - 搜索和工具结果不作为长期记忆事实来源；过程提示不入聊天记忆；最终回复发送成功后才记录。
 - 群聊默认支持文字任意位置提及“神奈”；`CHAT_KEYWORD_TRIGGER_ENABLED=false` 关闭关键词响应，保留 @、机器人引用和私聊行为；重启生效。

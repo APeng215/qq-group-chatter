@@ -263,7 +263,7 @@ def create_default_conversation_archive_service(
         time_decay_days=_read_float("CONVERSATION_ARCHIVE_TIME_DECAY_DAYS", 90.0),
         max_messages_per_conversation=_read_int(
             "CONVERSATION_ARCHIVE_MAX_MESSAGES_PER_CONVERSATION",
-            5000,
+            100_000,
         ),
     )
 
@@ -347,7 +347,7 @@ def create_default_application(
     if image_service.enabled and _read_bool("STICKERS_ENABLED", True):
         stickers = Stickers(setting("STICKERS_PATH", ".mem0/stickers.sqlite3"), image_service,
             history, resolved_chat_llm, getattr(memory_client, "embedding_model", None),
-            auto=_read_bool("STICKERS_AUTO_LEARN", True), limit=_read_int("STICKERS_PER_GROUP", 500))
+            auto=_read_bool("STICKERS_AUTO_LEARN", True), limit=_read_int("STICKERS_PER_GROUP", 0))
         for tool in stickers.tools():
             tools.register(tool)
     from qq_group_chatter.agent.harness import Harness

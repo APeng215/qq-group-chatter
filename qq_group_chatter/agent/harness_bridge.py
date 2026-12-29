@@ -18,6 +18,7 @@ import uvicorn
 
 from qq_group_chatter.models import StickerReply
 from .search_notice import SearchNotice
+from .tools import turn_data
 from qq_group_chatter.observability import case_context, LLM_LATENCY_SECONDS, log_event, observe_duration
 
 PREFIX = "mcp__qq__"
@@ -93,6 +94,7 @@ class LocalServer(uvicorn.Server):
 class TurnBridge:
     def __init__(self, agent, context, prompt, transient, images, notice, browser=None, history=()):
         self.llm, self.registry, self.limits = agent._llm, agent.tools, agent.limits
+        self.materials = None
         self.browser = browser
         if browser:
             self.registry = browser.bind(self.registry)
@@ -102,12 +104,16 @@ class TurnBridge:
             if not browser:
                 self.registry = ToolRegistry()
                 self.registry.tools.update(agent.tools.tools)
-            self.registry.register(GroupMaterials(context, history, browser.web if browser else None).tool())
+            self.materials = GroupMaterials(context, history, browser.web if browser else None)
+            self.registry.register(self.materials.tool())
         self.context, self.prompt, self.transient = context, prompt, transient
         self.images, self.notice = images, SearchNotice(context, notice)
         self.key = secrets.token_hex(32)
         self.models = self.executions = 0
         self.cache = {}
+        self.turn_data = {}
+        self.deadline = None
+        self.progress = set()
         self.trace_id = self.sticker = self.error = None
         self.actions = []
         self.lock = asyncio.Lock()
@@ -156,8 +162,12 @@ class TurnBridge:
         start = time.monotonic()
         log_event("tool_started", **fields)
         try:
-            async with asyncio.timeout(self.limits.tool_timeout):
-                value = await self.registry.call(name, args, context=self.context)
+            async with asyncio.timeout(self.limits.timeout_for(name)):
+                token = turn_data.set(self.turn_data)
+                try:
+                    value = await self.registry.call(name, args, context=self.context)
+                finally:
+                    turn_data.reset(token)
         except TimeoutError:
             value = {"error": "tool_timeout"}
         except BaseException as exc:
@@ -177,6 +187,11 @@ class TurnBridge:
         output = json.dumps(value, ensure_ascii=False, default=str)
         if self.allowed[name].cacheable:
             self.cache[key] = output
+        if not (isinstance(value, dict) and "error" in value):
+            if self.deadline and not self.deadline.expired() and key not in self.progress:
+                self.progress.add(key)
+                self.deadline.reschedule(asyncio.get_running_loop().time() + self.limits.round_timeout)
+                log_event("turn_progress", executions=self.executions, trace_id=self.trace_id)
         duration = round(1000 * (time.monotonic() - start), 2)
         log_event("tool_finished", **fields, duration_ms=duration,
                   result="error" if isinstance(value, dict) and "error" in value else "returned")

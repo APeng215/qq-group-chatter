@@ -7,6 +7,7 @@ import json
 import os
 import re
 from contextlib import AsyncExitStack
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -14,6 +15,10 @@ from typing import Any, Awaitable, Callable
 from jsonschema import Draft202012Validator
 from qq_group_chatter.agent.deepseek_llm import _read_dotenv_key
 from qq_group_chatter.observability import record_error
+
+
+# Short-lived query snapshots are shared only by calls in the same turn.
+turn_data = ContextVar("turn_data", default=None)
 
 
 def setting(name: str, default: str) -> str:

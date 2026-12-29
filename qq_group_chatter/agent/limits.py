@@ -14,6 +14,16 @@ class AgentLimits:
         if min(self.model_calls, self.tool_calls) < 0 or min(self.tool_timeout, self.round_timeout) <= 0:
             raise ValueError("Call limits must be nonnegative and timeouts must be positive")
 
+    def timeout_for(self, name):
+        # Explicit operator overrides win. CPU-heavy parsers, model-backed
+        # tools and browser startup need more time than a metadata query.
+        if self.tool_timeout == 20 and name in {
+            "qq_materials", "sticker_collect", "sticker_react", "browse_web",
+            "image_search", "view_images", "web_search", "web_fetch"
+        }:
+            return 55
+        return self.tool_timeout
+
     @classmethod
     def from_env(cls):
         return cls(int(setting("AGENT_MAX_MODEL_CALLS", "0")),

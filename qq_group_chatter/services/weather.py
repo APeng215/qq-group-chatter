@@ -1,5 +1,6 @@
 """Opt-in daily weather for the current bot and group."""
 import asyncio
+from .calendar_rules import RULE, matches as schedule_matches, occurrence
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -95,7 +96,7 @@ class Weather:
             try:
                 async with asyncio.timeout(max(0.1, min(25, 56 - now().second))):
                     raw = await self.llm.ainvoke(
-                        json.dumps({"日期": day, "各地预报": {k: asdict(v) for k, v in forecasts.items()}},
+                        json.dumps({"日期": day, "北京时间": now().strftime("%H:%M"), "各地预报": {k: asdict(v) for k, v in forecasts.items()}},
                                    ensure_ascii=False),
                         system_prompt=BOT_IDENTITY_PROMPT + "\n" + load_prompt("weather_morning.txt"),
                         response_format={"type": "json_object"},
@@ -123,9 +124,10 @@ class Weather:
         return "\n".join(f"{city}今天{fact}" for city, fact in facts.items())
 
     def tool(self):
-        return AgentTool("group_weather", "群友想让你每天早上报天气、顺便报另一个城市或以后不用报了。每天北京时间09:00，只管本群。status查看，add登记单个城市（city只填城市名，region填省或国家，重名追问），remove可用城市简称，重名时先问清。按实际变化回答，没变化时别重复报喜。登记不会开启。本轮明确要求开启或结合上文明确确认（如“开启”）即可enable，无固定口令，disable关闭保留地点。查今日天气用搜索。",
+        return AgentTool("group_weather", "群友想让你每天早上报天气、顺便报另一个城市或以后不用报了。默认北京时间09:00，只管本群。schedule 修改周期不改变开关，enable 也可传 cron。status查看，add登记单个城市（city只填城市名，region填省或国家，重名追问），remove可用城市简称，重名时先问清。按实际变化回答，没变化时别重复报喜。登记不会开启。本轮明确要求开启或结合上文明确确认（如“开启”）即可enable，无固定口令，disable关闭保留地点。查今日天气用搜索。",
             {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["status", "add", "remove", "enable", "disable"]},
+                "action": {"type": "string", "enum": ["status", "add", "remove", "enable", "disable", "schedule"]},
+                "cron": RULE,
                 "city": {"type": "string", "minLength": 1, "maxLength": 100},
                 "region": {"type": "string", "maxLength": 50}},
              "required": ["action"], "additionalProperties": False},
@@ -140,7 +142,7 @@ class Weather:
         temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         temp.replace(self.path)
 
-    async def configure(self, *, context, action, city="", region=""):
+    async def configure(self, *, context, action, city="", region="", cron=None):
         if not context or context.conversation_type != "group" or not context.bot_user_id or not context.group_id:
             return {"error": "group_only"}
         key = f"{context.bot_user_id}:{context.group_id}"
@@ -154,7 +156,17 @@ class Weather:
         data = self.read()
         sub = data.setdefault(key, {"enabled": False, "cities": {}})
         cities = sub["cities"]
-        before = sub["enabled"], list(cities)
+        before = sub.copy(), list(cities)
+        if action == "schedule" and cron is None:
+            return {"error": "missing_schedule"}
+        if cron is not None:
+            if action not in ("enable", "schedule"):
+                return {"error": "use_schedule_or_enable"}
+            try:
+                occurrence(cron, now())
+            except ValueError:
+                return {"error": "invalid_schedule"}
+            sub["cron"] = " ".join(cron.split())
         if action == "enable":
             if not cities:
                 return {"error": "还没说要报哪里的天气，问问群友想听哪个城市"}
@@ -177,8 +189,8 @@ class Weather:
                 sub["enabled"] = False
         if action != "status":
             self.write(data)
-        return {"enabled": sub["enabled"], "cities": list(cities), "time": "北京时间 09:00",
-                "changed": before != (sub["enabled"], list(cities))}
+        return {"enabled": sub["enabled"], "cities": list(cities), "time": "北京时间 " + sub.get("cron", "09:00"),
+                "changed": before != (sub, list(cities))}
 
     async def start(self):
         if self.worker is None:
@@ -200,11 +212,17 @@ class Weather:
 
     async def tick(self):
         current = now()
-        if (current.hour, current.minute) != (9, 0):
-            return
-        day = current.date().isoformat()
-        await asyncio.gather(*(self.report(key, sub, day) for key, sub in self.read().items()
-            if sub.get("enabled") is True and sub.get("cities") and sub.get("attempt") != day))
+        minute = current.strftime("%Y-%m-%d %H:%M")
+        due = []
+        for key, sub in self.read().items():
+            if not sub.get("enabled") or not sub.get("cities"):
+                continue
+            attempt = sub.get("attempt", "")
+            if attempt == minute or attempt + " 09:00" == minute:
+                continue
+            if schedule_matches(sub.get("cron", "0 9 * * *"), current):
+                due.append(self.report(key, sub, minute))
+        await asyncio.gather(*due)
 
     async def report(self, key, sub, day):
         try:
@@ -220,10 +238,10 @@ class Weather:
                     forecasts[name] = result
             if not forecasts:
                 return
-            text = await self.compose(forecasts, day)
+            text = await self.compose(forecasts, day.split()[0])
             data = self.read()
             current = now()
-            if data.get(key) != sub or current.strftime("%Y-%m-%d %H:%M") != day + " 09:00":
+            if data.get(key) != sub or current.strftime("%Y-%m-%d %H:%M") != day:
                 return
             # Reserve before sending. QQ may accept a message even if the call times out.
             data[key]["attempt"] = day

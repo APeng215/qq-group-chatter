@@ -88,3 +88,12 @@ async def test_tool_schema_rejects_cross_group_or_at_all(tmp_path):
     for name, args in [("weishu_summon", {"group_id": 101}),
                        ("weishu_roster", {"action": "add", "user_id": "all"})]:
         assert (await registry.call(name, args, context=context()))["error"] == "invalid_arguments"
+
+
+async def test_roster_beyond_twenty(tmp_path):
+    bot = Bot()
+    bot.members = [{"user_id": i} for i in range(100, 125)]
+    service = TeamTools(tmp_path/"roster.json", lambda _: bot)
+    for member in bot.members:
+        result = await service.roster(context=context(), action="add", user_id=str(member["user_id"]))
+    assert result["total"] == 25

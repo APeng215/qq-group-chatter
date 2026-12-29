@@ -268,7 +268,7 @@ async def test_archive_search_includes_two_previous_messages_for_semantic_hit():
                 "conversation_id": "qq_group:888888",
                 "archive_type": "conversation_message",
             },
-            "top_k": 10000,
+            "top_k": 100_002,
         }
     ]
     assert [record.message_id for record in records] == ["m1", "prev-2", "m3"]
@@ -557,6 +557,120 @@ async def test_archive_rerank_keeps_old_highly_relevant_record_above_recent_weak
     assert [record.message_id for record in records] == ["old", "new"]
 
 
+class IndexedArchive(FakeMem0Client):
+    """Isolated Mem0 shape, including promoted role and incremental IDs."""
+
+    def __init__(self, count):
+        super().__init__()
+        self.rows = {str(i): self.row(i) for i in range(count)}
+        self.lookups = []
+
+    @staticmethod
+    def row(i):
+        return {"id": str(i), "role": "assistant" if i % 2 else "user",
+                "memory": f"原话{i}", "user_id": "qq_archive:qq_group:888888",
+                "metadata": {"conversation_id": "qq_group:888888", "archive_type": "conversation_message",
+                             "source_nickname": "模拟", "message_id": f"old{i}", "timestamp": float(i)}}
+
+    def get_all(self, *, filters, top_k):
+        self.get_all_calls.append(filters)
+        return {"results": list(self.rows.values())[:top_k]}
+
+    def get(self, point):
+        self.lookups.append(point)
+        return self.rows.get(point)
+
+    def add(self, messages, *, user_id, metadata, infer):
+        key = metadata["message_id"]
+        self.rows[key] = {"id": key, "role": messages[0]["role"], "memory": messages[0]["content"],
+                          "user_id": user_id, "metadata": metadata}
+        return {"results": [{"id": key, "event": "ADD"}]}
+
+    def delete(self, memory_id):
+        super().delete(memory_id)
+        del self.rows[memory_id]
+
+
+async def test_archive_100k_retains_old_context_and_indexes_once():
+    mem = IndexedArchive(99999)
+    service = ConversationArchiveService(mem0_client=mem)
+    await service.enqueue_message(message(message_id="latest", timestamp=100000))
+    assert not mem.delete_calls and len(mem.rows) == 100000
+    mem.search_results = [mem.rows["2"], mem.rows["latest"]]
+    for _ in range(2):
+        hits = await service.search("查原话", context())
+        assert [r.message_id for r in hits] == [
+            "old0", "old1", "old2", "old99997", "old99998", "latest"]
+        assert hits[1].role == "assistant"
+    assert len(mem.lookups) == 12
+    await service.enqueue_message(message(message_id="extra", timestamp=100001))
+    assert mem.delete_calls == ["0"]
+    mem.search_results = [mem.rows["extra"]]
+    assert [r.message_id for r in await service.search("追问", context())] == [
+        "old99998", "latest", "extra"]
+    assert len(mem.get_all_calls) == 1
+    restarted = ConversationArchiveService(mem0_client=mem)
+    assert await restarted.search("追问", context()) == await service.search("追问", context())
+
+
+async def test_timeline_matches_full_read_on_disorder_and_hides_current_message():
+    mem = IndexedArchive(5)
+    service = ConversationArchiveService(mem0_client=mem, max_messages_per_conversation=6)
+    await service.enqueue_message(message(message_id="m2", timestamp=3.8))
+    await service.enqueue_message(message(message_id="late", timestamp=3.5))
+    mem.search_results = [mem.rows["4"]]
+    result = await service.search("接着呢", context())
+    assert [r.message_id for r in result] == ["old3", "late", "old4"]
+    assert mem.delete_calls == ["0"]
+    # A failed or mismatched lookup must not pull another conversation into the window.
+    mem.rows["late"]["metadata"]["conversation_id"] = "qq_private:888888"
+    result = await service.search("接着呢", context())
+    assert [r.message_id for r in result] == ["old2", "old3", "old4"]
+    assert not service._timelines
+
+
+async def test_archive_role_on_search_and_missing_receipt_rebuild():
+    mem = IndexedArchive(5)
+    service = ConversationArchiveService(mem0_client=mem)
+    mem.search_results = [mem.rows["3"]]
+    hits = await service.search("谁说过", context())
+    assert hits[-1].role == "assistant" and hits[-1].is_semantic_hit
+    add = mem.add
+
+    def no_receipt(*args, **kwargs):
+        add(*args, **kwargs)
+        return {}
+
+    mem.add = no_receipt
+    await service.enqueue_message(message(message_id="inserted", timestamp=2.5))
+    hits = await service.search("谁说过", context())
+    assert [r.message_id for r in hits] == ["old2", "inserted", "old3"]
+    assert len(mem.get_all_calls) == 2
+
+
+async def test_archive_rollover_ties_use_storage_id_and_failed_delete_reloads():
+    import pytest
+
+    mem = IndexedArchive(3)
+    mem.rows["1"]["metadata"].update(timestamp=0, message_id="aaa")
+    service = ConversationArchiveService(mem0_client=mem, max_messages_per_conversation=3)
+    delete = mem.delete
+
+    def failed(point):
+        delete(point)
+        raise OSError("lost reply")
+
+    mem.delete = failed
+    with pytest.raises(OSError):
+        await service.enqueue_message(message(message_id="new"))
+    assert mem.delete_calls == ["0"]
+    assert not service._timelines
+    mem.delete = delete
+    await service.enqueue_message(message(message_id="newer"))
+    assert mem.delete_calls == ["0", "1"]
+    assert len(mem.rows) == 3
+
+
 async def test_archive_search_waits_for_inflight_storage_write():
     import asyncio
     from threading import Event
@@ -587,3 +701,25 @@ async def test_archive_search_waits_for_inflight_storage_write():
         finish_write.set()
         await asyncio.gather(write, *([read] if read is not None else []))
     assert search_called.is_set()
+
+
+async def test_active_recall_grows_beyond_candidate_window():
+    from qq_group_chatter.agent.tools import turn_data
+    rows = [dict(id=str(i), memory=f"hit{i}", score=1-i/100,
+                 metadata=dict(role="user",timestamp=1000+i,message_id=f"test{i}")) for i in range(45)]
+    class Client(FakeMem0Client):
+        def search(self, *args, **kw):
+            return super().search(*args, **kw)[:kw["top_k"]]
+    client = Client(rows, rows)
+    tool = ConversationArchiveService(mem0_client=client).recall_tool()
+    token = turn_data.set({})
+    try:
+        offset, found = 0, []
+        while offset is not None:
+            result = await tool.execute("hit", offset, context=context())
+            found.extend(i["text"] for i in result["messages"] if i["matched"])
+            offset = result["next_offset"]
+        assert sorted(found) == sorted(i["memory"] for i in rows)
+        assert [c["top_k"] for c in client.search_calls] == [20, 40, 80]
+    finally:
+        turn_data.reset(token)

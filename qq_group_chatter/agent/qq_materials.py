@@ -5,6 +5,7 @@ import asyncio
 from pathlib import Path
 import secrets
 import subprocess
+import tempfile
 import sys
 
 from qq_group_chatter.services import group_tools
@@ -25,7 +26,32 @@ def document(data):
 def download(url):
     if not isinstance(url, str) or not url:
         raise ValueError("missing URL")
-    return read_public(url, 7, 16 * 1024**2, {"Accept": "*/*"}, web=True)[2]
+    with tempfile.TemporaryFile() as source:
+        read_public(url, 22, 128 * 1024**2, {"Accept":"*/*"}, web=True, sink=source)
+        size = source.tell()
+        source.seek(0)
+        try:
+            image_media_type(source.read(12))
+        except ImageReadError:
+            source.seek(0)
+            output = tempfile.TemporaryFile()
+            parser = Path(__file__).resolve().parents[1] / "services/document_text.py"
+            try:
+                result = subprocess.run([sys.executable, "-I", str(parser), "--stream"], stdin=source,
+                                        stdout=output, stderr=subprocess.DEVNULL, timeout=25)
+                if result.returncode == 2:
+                    raise ImageReadError("too_large")
+                if result.returncode or not output.tell():
+                    output.close()
+                    return b""
+                return output
+            except BaseException:
+                output.close()
+                raise
+        if size > 32 * 1024**2:
+            raise ImageReadError("too_large")
+        source.seek(0)
+        return source.read()
 
 
 def page(values, offset, size=20):
@@ -178,18 +204,28 @@ class GroupMaterials:
 
     async def read(self, item, offset):
         kind = item["type"]
+        if "stream" in item:
+            return self.stream_page(item, offset)
         if "text" in item:
             return self.text_page(item, offset)
         if not self.pictures and (kind != "file" or Path(item["name"]).suffix.lower() in
                                   {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".avif"}):
             return {"error": "images_disabled"}
         if kind == "file":
-            if (item.get("size") or 0) and int(item["size"]) > 16 * 1024**2:
+            if (item.get("size") or 0) and int(item["size"]) > 128 * 1024**2:
                 return {"error": "resource_too_large"}
             url = (await self.call("get_group_file_url", file_id=item["key"], busid=item["busid"]))["url"]
         else:
             url = item["url"]
         data = await asyncio.to_thread(download, url)
+        if not isinstance(data, bytes):
+            if kind != "file":
+                data.close()
+                return {"error":"invalid_image"}
+            item.update(stream=data, length=data.tell() // 4)
+            return self.stream_page(item, offset)
+        if not data:
+            return {"error":"no_readable_text"}
         try:
             image_media_type(data)
         except ImageReadError:
@@ -206,6 +242,20 @@ class GroupMaterials:
                  "file": "群文件图片"}[kind]
         image = self.pictures.attach(data, await asyncio.to_thread(preview, data, min_side=1), "QQ", label=label)
         return image or {"error": "picture_budget_exhausted"}
+
+    @staticmethod
+    def stream_page(item, offset):
+        # Fixed-width temporary text supports random access without rereading
+        # prior pages or retaining entire documents in the chat process.
+        stream = item["stream"]
+        stream.seek(4 * min(offset, item["length"]))
+        return {"name": item["name"], "text": stream.read(16000).decode("utf-32-le"),
+                "next_offset": offset+4000 if offset+4000 < item["length"] else None}
+
+    def close(self):
+        for item in self.refs.values():
+            if "stream" in item:
+                item["stream"].close()
 
     @staticmethod
     def text_page(item, offset):

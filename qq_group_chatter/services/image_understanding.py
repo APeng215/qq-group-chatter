@@ -72,7 +72,7 @@ def public_connection(address, timeout=8, source_address=None):
     raise last_error or ImageReadError("connect_failed")
 
 
-def read_public(url: str, timeout: float, max_bytes: int, headers: dict, *, web=False):
+def read_public(url: str, timeout: float, max_bytes: int, headers: dict, *, web=False, sink=None):
     """GET with per-hop validation, DNS pinning, and a shared deadline."""
     deadline = time.monotonic() + timeout
     for _ in range(6):
@@ -101,6 +101,7 @@ def read_public(url: str, timeout: float, max_bytes: int, headers: dict, *, web=
             if length and int(length) > max_bytes:
                 raise ImageReadError("too_large")
             data = bytearray()
+            received = 0
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -110,9 +111,13 @@ def read_public(url: str, timeout: float, max_bytes: int, headers: dict, *, web=
                 chunk = response.read1(65536)
                 if not chunk:
                     break
-                data.extend(chunk)
-                if len(data) > max_bytes:
+                received += len(chunk)
+                if received > max_bytes:
                     raise ImageReadError("too_large")
+                if sink is not None:
+                    sink.write(chunk)
+                else:
+                    data.extend(chunk)
             return url, {k.lower(): v for k, v in response.getheaders()} if web else {}, bytes(data)
         finally:
             connection.close()

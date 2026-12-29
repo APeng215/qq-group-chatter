@@ -207,3 +207,15 @@ def test_card_does_not_wake_group_or_become_resource():
     event = SimpleNamespace(message=msg, original_message=msg, message_type="group", self_id=123, group_id=789)
     assert not should_reply_to_message(event)
     assert not resources(msg)
+
+
+def test_stream_file_larger_than_original_limit(monkeypatch):
+    def stream(*args, sink, **kw):
+        for _ in range(17):
+            sink.write(b"a" * 1024**2)
+        sink.write("尾页".encode())
+    monkeypatch.setattr(qm, "read_public", stream)
+    with qm.download("https://example.org/text") as f:
+        item = dict(stream=f, name="text", length=f.tell()//4)
+        result = qm.GroupMaterials.stream_page(item, 17*1024**2)
+        assert result == {"text":"尾页","name":"text","next_offset":None}

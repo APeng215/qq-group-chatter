@@ -8,7 +8,7 @@ from defusedxml import ElementTree
 
 
 def office(data):
-    with ZipFile(BytesIO(data)) as z:
+    with ZipFile(BytesIO(data) if isinstance(data, bytes) else data) as z:
         if sum(i.file_size for i in z.infolist()) > 64 * 1024**2:
             raise ValueError("expanded_size")
         def parse(name):
@@ -57,9 +57,46 @@ def extract(data):
         return data.decode("gb18030")
 
 
+def stream_document(source):
+    import codecs
+    prefix = source.read(8)
+    source.seek(0)
+    if prefix.startswith(b"%PDF-"):
+        from pypdf import PdfReader
+        for page in PdfReader(source).pages:
+            yield page.extract_text() + "\n"
+    elif prefix.startswith(b"PK"):
+        for paragraph in office(source):
+            yield paragraph + "\n"
+    else:
+        encodings = ("utf-16",) if prefix.startswith((b"\xff\xfe", b"\xfe\xff")) else ("utf-8-sig", "gb18030")
+        for encoding in encodings:
+            decoder = codecs.getincrementaldecoder(encoding)()
+            try:
+                while chunk := source.read(65536):
+                    text = decoder.decode(chunk)
+                    if "\x00" in text:
+                        raise ValueError("binary")
+                    yield text
+                yield decoder.decode(b"", final=True)
+                return
+            except UnicodeDecodeError:
+                if encoding == encodings[-1]:
+                    raise
+                source.seek(0)
+                sys.stdout.buffer.seek(0)
+                sys.stdout.buffer.truncate()
+
+
 if __name__ == "__main__":
     try:
-        text = extract(sys.stdin.buffer.read())
-        sys.stdout.buffer.write(text.encode("utf-8") if text.strip() else b"")
+        if "--stream" in sys.argv:
+            for part in stream_document(sys.stdin.buffer):
+                if sys.stdout.buffer.tell() + 4 * len(part) > 512 * 1024**2:
+                    sys.exit(2)
+                sys.stdout.buffer.write(part.encode("utf-32-le"))
+        else:
+            text = extract(sys.stdin.buffer.read())
+            sys.stdout.buffer.write(text.encode("utf-8") if text.strip() else b"")
     except Exception:
         sys.exit(1)

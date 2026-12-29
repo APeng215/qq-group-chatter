@@ -260,3 +260,38 @@ async def test_avatar_invalid_image_does_not_attach(monkeypatch, tmp_path):
     owner = ImageBrowser(ImageUnderstandingService(path=tmp_path), context(), [])
     result = await owner.bind(group_registry(None)).call("view_avatar", {"target": "group"})
     assert result["error"] == "avatar_unavailable" and owner.take() is None
+
+
+async def test_search_all_candidates_and_spilled_selection(monkeypatch):
+    urls = [f"https://example.org/{i}" for i in range(12)]
+    monkeypatch.setattr(web, "discover", lambda *args: urls)
+    monkeypatch.setattr(web, "get_public", lambda url: (url, {}, picture((int(url.split("/")[-1]),0,0))))
+    owner = SimpleNamespace(pending=None)
+    pool = web.WebPictures(owner, None)
+    pool.size = 65 * 1024**2
+    first = await pool.image_search("猫")
+    second = await pool.image_search("猫", offset=first["next_offset"])
+    assert len(first["images"] + second["images"]) == 12
+    assert second["next_offset"] is None
+    reply = await pool.send_images([first["images"][0]["id"]])
+    await pool.close()
+    assert reply.pictures[0]() == picture((0,0,0))
+
+
+async def test_dynamic_browser_body_and_controls_beyond_first_200(monkeypatch):
+    html = "<button hidden>hidden</button>" * 210 + "".join(
+        f"<button>{i}</button>" for i in range(45)) + "<p>" + "x"*6500 + "tail</p>"
+    monkeypatch.setattr(web, "get_public", lambda url:(url, {"content-type":"text/html"}, html.encode()))
+    pool = web.WebPictures(SimpleNamespace(pending=None), None)
+    try:
+        result = await pool.browse_web(url="https://example.org")
+        if result.get("error") == "page_unavailable":
+            import os
+            if not os.getenv("REQUIRE_CHROMIUM"):
+                pytest.skip("Chromium required")
+        assert len(result["controls"]) == 30
+        page = await pool.browse_web(control_offset=result["next_control_offset"])
+        assert "44" in page["controls"].values()
+        assert "tail" in (await pool.browse_web(offset=result["next_offset"]))["text"]
+    finally:
+        await pool.close()

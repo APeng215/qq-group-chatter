@@ -199,3 +199,22 @@ async def test_notice_failure_is_not_empty_and_text_only():
     bot = Bot([{"message": {"text": "集合", "images": ["private"]}, "send_to_new_members": True}])
     result = await registry(bot).call("group_notices", {}, context=context())
     assert result["items"] == [{"message": {"text": "集合"}, "send_to_new_member": True}]
+
+
+async def test_all_notices_and_long_bodies():
+    class Notices:
+        async def call_api(self, action, **kwargs):
+            return [{"notice_id": str(i), "message": {"text": "a"*2000+"end"}} for i in range(75)][:kwargs["count"]]
+    tools = registry(Notices())
+    ids = []
+    offset = 0
+    while offset is not None:
+        result = await tools.call("group_notices", {"offset": offset}, context=context())
+        ids.extend(row["notice_id"] for row in result["items"])
+        offset = result["next_offset"]
+    assert ids == list(map(str, range(75)))
+    page = await tools.call("group_notices", {"offset": 74, "text_offset": 2000}, context=context())
+    assert page["items"][0]["message"]["text"] == "end"
+    result = await registry(Bot([{"content":"a"*4000+"end"}])).call(
+        "group_essences", {"text_offset": 4000}, context=context())
+    assert result["items"][0]["text"] == "end"

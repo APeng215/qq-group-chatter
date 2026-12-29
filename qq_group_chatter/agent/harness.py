@@ -138,6 +138,8 @@ class Harness:
             patch = directory / "qq.yml"
             patch.write_text(PATCH, encoding="utf8")
             async with AsyncExitStack() as stack:
+                if bridge.materials:
+                    stack.callback(bridge.materials.close)
                 if browser:
                     stack.push_async_callback(browser.close)
                 process_dir = stack.enter_context(runtime_directory())
@@ -159,7 +161,8 @@ class Harness:
                     return session.run(prompt, time_zone="Asia/Shanghai")
 
                 try:
-                    async with asyncio.timeout(agent.limits.round_timeout):
+                    async with asyncio.timeout(agent.limits.round_timeout) as deadline:
+                        bridge.deadline = deadline
                         result = await asyncio.to_thread(run)
                     stage = "result"
                     if result.finish_reason == "error":

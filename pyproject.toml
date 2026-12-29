@@ -21,6 +21,7 @@ dependencies = [
   "pillow>=10",
   "pypdf>=7.4.2",
   "defusedxml>=0.7.1",
+  "cronsim>=2.9",
 ]
 
 [project.optional-dependencies]

@@ -8,9 +8,11 @@ PUBLIC = {
         "0969a038cd91d1e03960f49e4bb3104789196b39"
     ],
     "qq_group_chatter/services/document_text.py": [
+        "1a3db2a8df5d8e07f71456cddba386ff379bddea",
         "d884557be1567ced6c8ac44ff4196b9966539648"
     ],
     "qq_group_chatter/agent/qq_materials.py": [
+        "94bd8658e784eb16bb3d2fcfadbd197c006254a3",
         "51e137392e953f9bce3a5d74bd0ce21328cab67b"
     ],
     "qq_group_chatter/agent/qq_avatars.py": [
@@ -84,6 +86,7 @@ PUBLIC = {
         "a2e7e3a28d25a0057f8b085834afa9c11127b29e"
     ],
     "pyproject.toml": [
+        "205a8d36614926107e9b16ebb7ee24fc4b392c4a",
         "c55e0ebf63bd37c9d8e52b1094553afeb668a02e",
         "58e9e627b563c2c22ed7866355041322632d2b89",
         "29a1fdc211bcbdb71ae275403d1e31f5e4fa4d79",
@@ -167,6 +170,7 @@ PUBLIC = {
         "fd4decae4314a368b9b4814f4e62766f3c50d238"
     ],
     "qq_group_chatter/agent/harness.py": [
+        "eeeca8a38da17d557fb96c9c0f3d7c2e8178b445",
         "85bc7f00d15cb9d521989fc8f32ec9b38ca5d05b",
         "4b2cda0ca037b85efc4d03c884aca0858c064b91",
         "dc9f1423e8e029d7336647cf5fc961229a9c2780",
@@ -182,6 +186,7 @@ PUBLIC = {
         "fec9f475a8b079566ede16c94df4894356dcb9a9"
     ],
     "qq_group_chatter/agent/harness_bridge.py": [
+        "810ed50ceb8e126c5be089ba7ae0507427cfdb27",
         "907df4816cd05a880c7721900afaaa4c3141e04e",
         "cdce06fe1082f7ccb10c84e70639a0e2d3cc6ac9",
         "9b2991fbf44ec64f9721fb62d9edd19e99503e47",
@@ -207,6 +212,7 @@ PUBLIC = {
         "852aad9a1c4c1202775b5897e22361ecced18fe6"
     ],
     "qq_group_chatter/agent/limits.py": [
+        "2657d11587c10d5deffbdb6119c5e51786f30af4",
         "1ba38df2f197d2aa8037c265ed508ccf62d75d72"
     ],
     "qq_group_chatter/agent/search_notice.py": [
@@ -215,12 +221,14 @@ PUBLIC = {
         "25527bb9998e1bddda7be3efc0dde63df6c739c2"
     ],
     "qq_group_chatter/agent/tools.py": [
+        "f8425202a0a89fe625329825eb0a08b85657ae45",
         "b55a673ec66467024bb72c3e2295140c9cc3d5ff",
         "5e4dd766934911e57cf7510b0837ef94f0a39463",
         "7646ec988a0d21eee50e88236e464462acfcb736",
         "7ce26d3a4421ff282949b31804a813f3a94921e7"
     ],
     "qq_group_chatter/app.py": [
+        "fc0eebe736563956024ed3489a46434a188682ac",
         "3f81294aa04dcb3acfe986d91253845e710f7cb8",
         "87165360d6272e761fb5344bd7252a8497fb328d",
         "14507eb6129bae315e0c96af055211513fb3b8d9",
@@ -308,6 +316,7 @@ PUBLIC = {
         "36bb2ede69d3a9143a4f1014b0dcb19064e11ea2"
     ],
     "qq_group_chatter/models.py": [
+        "f8aeea9bf3d1ea402f7ae753ac01b1c4e030e366",
         "8090167c0f87de127d6cebf6a9e223d8bbcbd8bf",
         "ea4bfe7883ee51e5f41749b371235ed27b997a7e",
         "7f8c02732357968a4b8b69fbc46281f860711130",
@@ -354,6 +363,7 @@ PUBLIC = {
         "8a50b1b9fd88bb9e3a5cadf2725032dd093aae44"
     ],
     "qq_group_chatter/orchestrator.py": [
+        "4447f19a0ce0f90d909e103f7d865e772140893e",
         "a3bf8a082c899a68402d65d3206b01676579269a",
         "df7fb7e26dd7338e2cd984e0b9a36ccb36f52269",
         "04200f53443c2a800deacaa48b8c0637175de90f",
@@ -433,6 +443,7 @@ PUBLIC = {
         "f43b7b711a3ffad9f88d4da085eade0b5e20a52e"
     ],
     "qq_group_chatter/services/conversation_archive.py": [
+        "560a8754fe3f5d6e6f17557419f5c1b3c365ad4b",
         "b5b6139927dda9dcf7e59f2e8725ee94264825c0",
         "1e461049e2ae9d588a278d6f88a59f7ea9ce3917",
         "494cdb4a833c75471ae744e0ed9db48745103f66",
@@ -444,6 +455,7 @@ PUBLIC = {
         "ff6850c2b45e3d8823569737d92eeb9f3aa882e0"
     ],
     "qq_group_chatter/services/deepseek_search.py": [
+        "0190d932e1ef969372c2a4016c7692d0893c7f4c",
         "16b984300dddb2d4875f81405d2a99b9d7525722",
         "7df24e01aa4182eca8e235781649ad6ccb429aed",
         "95d02a38baa6e548147970059f077a26c1b960d1"
@@ -458,6 +470,7 @@ PUBLIC = {
         "e77ba19727b44bc24251b627c74dbdf9165694b1"
     ],
     "qq_group_chatter/services/group_tools.py": [
+        "2832094a3073a4367066e8c121af2fe717129887",
         "c0b8c619cc56cef8f11b581961f9a0d5ba317d49",
         "84b68ace55f3da13ed09d05ada646fe5f4b540c2",
         "12cb7affd66c098cf060319e00e6b73f9c7b4d55",
@@ -466,6 +479,7 @@ PUBLIC = {
         "3f70f11922d0aac020c51014dd7b3bb62b164ebb"
     ],
     "qq_group_chatter/services/image_understanding.py": [
+        "bc5d1590de4064340f40f6e7a5178f9ca9643c30",
         "100f0662f1ade1f2f0b2f5dd376d15196873da66",
         "25dbf271ecfbd08cbd64e021d6fc2eae33ba762e",
         "8b6bbc729fc8028c8cd541afcb79f3d63f04b53e",
@@ -559,6 +573,7 @@ PUBLIC = {
         "8888a92b795b9e59a6ac03a032070dd0f7fedbee"
     ],
     "qq_group_chatter/services/scheduled_tasks.py": [
+        "7adbd2684f1bc89b1d55bc5edefca4c80bccd2aa",
         "4ba9819722c9ee57f024d66beb41aeb0fc728850",
         "9de2ec00456f86ee2e9ad9e7e18c453814e8379c",
         "225f6650cd10f6b189c132128b3428cbf0522be8",
@@ -578,17 +593,20 @@ PUBLIC = {
         "f527c5649e92255598a7e3f14ff67a0f29dd0b7b"
     ],
     "qq_group_chatter/services/stickers.py": [
+        "d65bb887ee3fa7f8275997cac4a729f221319812",
         "f1369074ac10f251b0c6f7a298198621cc5a8d76",
         "1a5d93690d44d6929a27c0fbb163b59e60da5448",
         "32fb9ef4c695cba6aae23d96c04f1b65ae79ac38"
     ],
     "qq_group_chatter/services/team_tools.py": [
+        "7c950c6befeac4b5675460ed23c7b13fb734db7f",
         "9c4d4634eb737d053e244ca241532a11bae8361b",
         "39a3225e46630df1104496fa9a03017a41c19807",
         "548a4de63391f3e48a87671acc6e0d30517c9030",
         "bfb19d42b05db5b84bb5173290152ec3c5925b94"
     ],
     "qq_group_chatter/services/weather.py": [
+        "fadc2905647524e565e7cbfb4cd8e5bb4a263be4",
         "e730c8bf824cf472772391bf4aab09a3e8e22d56",
         "18a359fe6ad1f4f6e3bc472a1c5d38f603f4f348",
         "52fc672f8584d3242bc4382f33923845a4b48164",
@@ -615,14 +633,17 @@ PUBLIC = {
         "6450a8093a3b0222421f505ed7a4896d692b756d"
     ],
     "docs/web-pictures.md": [
+        "0206d7062182e26b9d404861015bb962b2453529",
         "0a2f695c6623973483e413b01e784986f8dc5b1b",
         "eee3316cd4162e8112c8ffa59b7b643979b884ea",
         "eb46536ca97d6c9deacad12fff66b5806241da40",
     ],
     "qq_group_chatter/agent/web_page.py": [
+        "2dac14d85bc782b760fa9fc380c825bb4c6d5e54",
         "6047b24e3a1a5c637debbb4b327d82fcbc09760e",
     ],
     "qq_group_chatter/agent/web_pictures.py": [
+        "a83dfbbf7c788830038a042ad5685ec9d7722292",
         "e7b9792feef412c74d9c732d642fc6990df16daa",
         "fbe35580418eb51e9d4d9ccd0922341917cd0222",
         "85cff14bc5d646f95a8600312f8759649ca53760",

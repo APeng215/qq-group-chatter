@@ -50,7 +50,7 @@ async def send_parts(reply, orchestrator, send):
             for load in reply.sticker.pictures:
                 photo = isinstance(load, WebPicture)
                 try:
-                    image = MessageSegment.image(load())
+                    image = MessageSegment.image(await asyncio.to_thread(load))
                     if not photo:
                         image.data["sub_type"] = 1
                     send_result = await send(image)

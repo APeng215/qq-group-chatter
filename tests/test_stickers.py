@@ -149,3 +149,43 @@ async def test_whole_collection_then_more_and_partial_send(tmp_path, chat_harnes
         PendingAssistantReply(ctx(),decision.content,1,sticker=decision.sticker), o)
     assert len(sent) == 66 and o.record_sent_message.await_count == 65
     assert o.record_assistant_reply.await_args.args[0].content.count("[表情包]") == 65
+
+
+async def test_backlog_resume_reteach_and_large_inventory(tmp_path):
+    lib, msg = await setup(tmp_path)
+    lib.observe(ctx(), msg)
+    restored, msg = await setup(tmp_path)
+    await restored.start()
+    try:
+        await asyncio.wait_for(restored.queue.join(), 3)
+        assert not restored.backlog()
+        await restored.history.add_message(replace(msg, content="换了个意思", message_id="2"))
+        restored.observe(ctx(), msg)
+        await asyncio.wait_for(restored.queue.join(), 3)
+        assert restored.llm.ainvoke.await_count == 2
+        with restored.db() as db:
+            db.executemany("INSERT INTO stickers(room,hash,meaning,picture) VALUES(?,?,?,?)",
+                           [("9:1",str(i),"meaning",PNG) for i in range(520)])
+        assert (await restored.inventory(context=ctx(), offset=512))["total"] == 521
+        assert len((await restored.react(context=ctx(), fallback="呜", send_all=True)).pictures) == 521
+    finally:
+        await restored.stop()
+
+
+async def test_semantic_selection_finds_late_rows_in_one_inference(tmp_path):
+    lib, _ = await setup(tmp_path)
+    with lib.db() as db:
+        db.executemany("INSERT INTO stickers(room,hash,meaning,picture,vector) VALUES(?,?,?,?,?)",
+                       [("9:1",str(i),"测试",PNG,"[0,1]" if i<100 else "[1,0]") for i in range(101)])
+    lib.llm.ainvoke.return_value = '{"ids":[101]}'
+    reply = await lib.react(context=ctx(), intent="猫", fallback="呜")
+    assert reply.pictures[0]() == PNG
+    lib.llm.ainvoke.assert_awaited_once()
+    assert json.loads(lib.llm.ainvoke.await_args.args[0])["本群收藏"][0]["id"] == 101
+
+
+async def test_burst_durable_before_start(tmp_path):
+    lib, msg = await setup(tmp_path)
+    for i in range(50):
+        await lib.observe_async(ctx(), replace(msg, message_id=str(i)))
+    assert len(lib.backlog()) == lib.queue.qsize() == 50

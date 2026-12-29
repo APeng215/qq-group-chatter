@@ -437,3 +437,28 @@ async def test_scheduled_media_uses_same_delivery_and_avoids_fake_ingestion(env)
     await env.tasks.deliver(key, env.tasks.read()[key])
     assert env.bot.call_api.await_args.kwargs["message"][0]["type"] == "image"
     assert env.record.await_args.kwargs["content"] == "[图片]"
+
+
+async def test_calendar_persists_catches_up_once_and_reverts(env):
+    job = await create(env, cron="15 8 * * 1-5")
+    assert job["at"].startswith("2027-01-01T08:15")
+    assert not (await create(env, cron="15 8 * * 1-5"))["created"]
+    key = job["id"]
+    service = env.make()
+    old = service.read()[key]
+    env.time = env.time.replace(year=2027, month=1, day=1, hour=8, minute=15, second=15)
+    await service.deliver(key, old)
+    await service.deliver(key, old)
+    assert env.bot.call_api.await_count == 1
+    assert service.read()[key]["at"].startswith("2027-01-04T08:15")
+    await service.configure(context=env.group, action="update", id=key, repeat="once")
+    assert "cron" not in service.read()[key]
+
+
+async def test_calendar_rejects_conflicts_and_accepts_long_delays(env):
+    for args in [dict(cron="* * * * * *"), dict(cron="0 9 * * 1", repeat="daily"),
+                 dict(cron="bad"), dict(cron="0 8 * * *", at="2027-01-01 09:00")]:
+        assert "error" in await create(env, **args)
+    assert not env.tasks.read()
+    assert (await create(env, delay_minutes=600000))["created"]
+    assert (await create(env, cron="0 7 1 * *"))["at"].startswith("2027-01-01T07:00")

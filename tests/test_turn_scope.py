@@ -93,3 +93,28 @@ async def test_learned_voice_is_transient_not_a_hardcoded_identity(chat_harness)
         assert nickname in messages[-1]["content"] and "叽咕咚" in messages[-1]["content"]
         if i:
             assert "青团" not in str(messages)
+
+
+async def test_progress_refreshes_only_for_new_successful_tool_calls(make_turn):
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock
+    from qq_group_chatter.services.deepseek_search import DeepSeekSearchClient
+
+    turn = make_turn()
+    client = DeepSeekSearchClient("unused")
+    client._post = AsyncMock(return_value={"results": [{"content": "result"}] * 12})
+    turn.registry.tools["web_search"] = turn.allowed["web_search"] = client.tools()[0]
+    async with asyncio.timeout(1) as timer:
+        turn.deadline = timer
+        original = timer.when()
+        args = dict(query="测试", count=12)
+        assert len(json.loads(await turn.execute("web_search", args))["results"]) == 12
+        assert client._post.await_args.args[1]["count"] == 12
+        renewed = timer.when()
+        assert renewed > original
+        await turn.execute("web_search", args)
+        await turn.execute("web_search", dict(query=""))
+        assert timer.when() == renewed
+        assert client._post.await_count == 1
+    await turn.browser.close()

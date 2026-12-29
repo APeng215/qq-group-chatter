@@ -118,7 +118,10 @@ class ChatOrchestrator:
         self.group_repeat = group_repeat
 
     def referenced_image_ids(self) -> set[str]:
-        return self._short_term_memory.referenced_image_ids()
+        ids = self._short_term_memory.referenced_image_ids()
+        if self._stickers is not None:
+            ids.update(row[3] for row in self._stickers.pending)
+        return ids
 
     async def get_message(self, conversation_id, message_id):
         lookup = getattr(self._short_term_memory, "get_message", None)
@@ -274,7 +277,7 @@ class ChatOrchestrator:
         await self._short_term_memory.add_message(message)
         await self._archive_message(message)
         if self._stickers is not None and prepared:
-            self._stickers.observe(context, message)
+            await self._stickers.observe_async(context, message)
         return message
 
     async def _resolve_decision(

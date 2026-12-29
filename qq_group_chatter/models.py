@@ -282,10 +282,10 @@ class LongTermMemoryIngestionJob:
 
 @dataclass(frozen=True)
 class WebPicture:
-    data: bytes = field(repr=False)
+    data: bytes | Callable[[], bytes] = field(repr=False)
 
     def __call__(self) -> bytes:
-        return self.data
+        return self.data() if callable(self.data) else self.data
 
 
 @dataclass(frozen=True)

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import math
+from bisect import bisect_left, bisect_right, insort
+from collections import OrderedDict
 from dataclasses import replace, asdict
-from itertools import islice
 from threading import Lock
-from time import time
+from time import time, perf_counter
 from typing import Any
 
 from qq_group_chatter.models import (
@@ -14,7 +15,7 @@ from qq_group_chatter.models import (
     ConversationArchiveRecord,
     ConversationContext,
 )
-from qq_group_chatter.observability import record_error
+from qq_group_chatter.observability import record_error, log_event
 
 
 class ConversationArchiveError(RuntimeError):
@@ -36,10 +37,13 @@ class ConversationArchiveService:
         semantic_weight: float = 0.85,
         recency_weight: float = 0.15,
         time_decay_days: float = 90.0,
-        max_messages_per_conversation: int = 5000,
+        max_messages_per_conversation: int = 100_000,
     ):
         self._mem0 = mem0_client
         self._storage_lock = Lock()
+        # Only this service writes the local archive. Legacy entries without
+        # message IDs use content as the ordering key, as in _archive_prompt_sort_key.
+        self._timelines: OrderedDict[str, list[tuple[float, str, str, bool]]] = OrderedDict()
         self._enabled = enabled
         self._top_k = max(1, int(top_k))
         self._candidate_k = max(self._top_k, int(candidate_k))
@@ -54,6 +58,7 @@ class ConversationArchiveService:
         if not self._enabled:
             return
         if self._worker is None or self._worker.done():
+            log_event("archive_started", count=self._max_messages_per_conversation)
             self._worker = asyncio.create_task(self._run_worker())
 
     async def stop(self) -> None:
@@ -88,6 +93,11 @@ class ConversationArchiveService:
         if not self._enabled:
             return []
         resolved_limit = max(1, int(limit or self._top_k))
+        ranked, _ = await self._ranked(user_message, context, max(self._candidate_k, resolved_limit), now)
+        semantic_hits = [replace(r, is_semantic_hit=True) for r in ranked[:resolved_limit]]
+        return await self._expand_with_previous_messages(semantic_hits, context)
+
+    async def _ranked(self, user_message, context, size, now):
         try:
             raw = await self._storage_call(
                 self._mem0.search,
@@ -97,12 +107,13 @@ class ConversationArchiveService:
                     "conversation_id": context.conversation_id,
                     "archive_type": "conversation_message",
                 },
-                top_k=max(self._candidate_k, resolved_limit),
+                top_k=size,
             )
         except Exception as exc:
             record_error("conversation_archive_search", exc)
             raise ConversationArchiveError("Failed to search conversation archive.") from exc
         records = _normalize_archive_records(raw)
+        full = len(records) >= size
         records = _exclude_current_message(records, context)
         ranked = sorted(
             records,
@@ -115,26 +126,49 @@ class ConversationArchiveService:
             ),
             reverse=True,
         )
-        semantic_hits = [
-            replace(record, is_semantic_hit=True) for record in ranked[:resolved_limit]
-        ]
-        return await self._expand_with_previous_messages(semantic_hits, context)
+        return ranked, full
 
     def recall_tool(self):
         from qq_group_chatter.agent.tools import AgentTool
         from qq_group_chatter.time_utils import format_time_text
 
         async def recall(query, offset=0, *, context):
-            records = await self.search(query, context)
+            from qq_group_chatter.agent.tools import turn_data
+            if not self._enabled:
+                return {"messages": [], "next_offset": None}
+            cache = turn_data.get()
+            key = ("archive", context.conversation_id, query)
+            state = cache.get(key) if cache is not None else None
+            if state is None:
+                state = {"records": [], "seen": set(), "size": self._candidate_k,
+                         "now": time(), "more": True}
+                if cache is not None:
+                    cache[key] = state
+            records = state["records"]
+            # Grow the vector search only on demand. Keep previous offsets stable
+            # even if reranking a wider candidate set changes the order.
+            while state["more"] and len(records) < offset + 5:
+                ranked, full = await self._ranked(query, context, state["size"], state["now"])
+                hits = [replace(r, is_semantic_hit=True) for r in ranked]
+                if not records:
+                    nearby = await self._expand_with_previous_messages(hits[:self._top_k], context)
+                    matched = {_archive_record_key(r) for r in hits}
+                    hits = [replace(r, is_semantic_hit=True) if _archive_record_key(r) in matched else r
+                            for r in nearby] + hits
+                for r in hits:
+                    identity = _archive_record_key(r)
+                    if identity not in state["seen"]:
+                        state["seen"].add(identity)
+                        records.extend((r, pos) for pos in range(0, len(r.content), 1000))
+                state["more"] = full
+                state["size"] *= 2
             # A page can contain several short messages or slices of one long message.
-            excerpts = (
+            page = [
                 {"role": record.role, "sender": record.nickname,
                  "time": format_time_text(record.timestamp), "matched": record.is_semantic_hit,
                  "text_offset": start, "text": record.content[start:start + 1000]}
-                for record in records
-                for start in range(0, len(record.content), 1000)
-            )
-            page = list(islice(excerpts, offset, offset + 5))
+                for record, start in records[offset:offset + 5]
+            ]
             return {"messages": page[:4], "next_offset": offset + 4 if len(page) > 4 else None}
 
         return AgentTool(
@@ -155,15 +189,7 @@ class ConversationArchiveService:
         if not semantic_hits:
             return []
         try:
-            raw = await self._storage_call(
-                self._mem0.get_all,
-                filters={
-                    "user_id": _archive_user_id(context.conversation_id),
-                    "conversation_id": context.conversation_id,
-                    "archive_type": "conversation_message",
-                },
-                top_k=max(10000, self._max_messages_per_conversation * 2),
-            )
+            raw = await self._storage_call(self._neighbours, context, semantic_hits)
         except Exception as exc:
             record_error("conversation_archive_context_get_all", exc)
             return sorted(semantic_hits, key=_archive_prompt_sort_key)
@@ -213,9 +239,10 @@ class ConversationArchiveService:
                 self._queue.task_done()
 
     async def _write_message(self, message: ChatMessage) -> None:
+        started = perf_counter()
         conversation_type = _conversation_type_from_id(message.conversation_id)
         await self._storage_call(
-            self._mem0.add,
+            self._append, message.conversation_id,
             [{"role": message.role, "content": message.content}],
             user_id=_archive_user_id(message.conversation_id),
             metadata={
@@ -233,28 +260,91 @@ class ConversationArchiveService:
             },
             infer=False,
         )
-        await self._prune_old_messages(message.conversation_id)
 
-    async def _prune_old_messages(self, conversation_id: str) -> None:
-        if self._max_messages_per_conversation <= 0:
-            return
-        raw = await self._storage_call(
-            self._mem0.get_all,
-            filters={
-                "user_id": _archive_user_id(conversation_id),
-                "conversation_id": conversation_id,
-                "archive_type": "conversation_message",
-            },
-            top_k=max(10000, self._max_messages_per_conversation * 2),
-        )
-        records = _normalize_archive_memory_records(raw)
-        overflow = len(records) - self._max_messages_per_conversation
-        if overflow <= 0:
-            return
-        for record in sorted(records, key=_archive_record_sort_key)[:overflow]:
-            memory_id = record.get("id")
-            if memory_id is not None:
-                await self._storage_call(self._mem0.delete, str(memory_id))
+        log_event("archive_written", duration_ms=(perf_counter()-started)*1000)
+
+    def _all_rows(self, cid):
+        size = max(10000, self._max_messages_per_conversation + 2)
+        while True:
+            raw = self._mem0.get_all(
+                filters={"user_id": _archive_user_id(cid), "conversation_id": cid,
+                         "archive_type": "conversation_message"}, top_k=size)
+            rows = _normalize_archive_memory_records(raw)
+            if len(rows) < size:
+                return [row for row in rows if _belongs_to(row, cid)]
+            size *= 2
+
+    def _timeline(self, cid):
+        if cid not in self._timelines:
+            entries = []
+            for row in self._all_rows(cid):
+                metadata = row.get("metadata") or {}
+                if not row.get("id") or metadata.get("conversation_id") != cid:
+                    continue
+                entries.append(_entry(row["id"], metadata, row.get("memory", "")))
+            entries.sort()
+            self._timelines[cid] = entries
+            # Eviction only costs a fresh load. It never evicts actual messages.
+            if len(self._timelines) > 8:
+                self._timelines.popitem(last=False)
+        self._timelines.move_to_end(cid)
+        return self._timelines[cid]
+
+    def _neighbours(self, context, hits):
+        cid = context.conversation_id
+        if not callable(getattr(self._mem0, "get", None)):
+            return self._all_rows(cid)
+        timeline = self._timeline(cid)
+        ids = set()
+        for hit in hits:
+            key = (hit.timestamp, hit.message_id or hit.content)
+            i = bisect_left(timeline, key)
+            if i == len(timeline) or timeline[i][:2] != key:
+                continue
+            ids.add(timeline[i][2])
+            remaining = ARCHIVE_CONTEXT_BEFORE_MESSAGES
+            while i and remaining:
+                i -= 1
+                stamp, label, point, has_id = timeline[i]
+                if (has_id and label == context.message_id) or (not has_id and stamp >= context.timestamp):
+                    continue
+                ids.add(point)
+                remaining -= 1
+        rows = []
+        for point in ids:
+            row = self._mem0.get(point)
+            if not row or not _belongs_to(row, cid, require_cid=True):
+                self._timelines.pop(cid, None)
+                return self._all_rows(cid)
+            rows.append(row)
+        return rows
+
+    def _append(self, cid, messages, **kwargs):
+        # Keep index maintenance under the same lock as add/delete, including
+        # cancellation or a partial write. Rebuild on unknown provider responses.
+        try:
+            result = self._mem0.add(messages, **kwargs)
+            if cid in self._timelines:
+                rows = _normalize_archive_memory_records(result)
+                if len(rows) == 1 and rows[0].get("id"):
+                    insort(self._timelines[cid], _entry(
+                        rows[0]["id"], kwargs["metadata"], messages[0]["content"]))
+                else:
+                    self._timelines.pop(cid)
+            limit = self._max_messages_per_conversation
+            if limit <= 0:
+                return
+            timeline = self._timeline(cid)
+            while len(timeline) > limit:
+                # Preserve the old timestamp / storage-ID tie-break on pruning.
+                stamp = timeline[0][0]
+                end = bisect_right(timeline, stamp, key=lambda entry: entry[0])
+                index = min(range(end), key=lambda i: timeline[i][2])
+                self._mem0.delete(timeline[index][2])
+                timeline.pop(index)
+        except BaseException:
+            self._timelines.pop(cid, None)
+            raise
 
     async def _storage_call(self, method, *args, **kwargs):
         def call():
@@ -269,6 +359,18 @@ class ConversationArchiveService:
         await _call_close(getattr(self._mem0, "close", None))
         vector_client = getattr(getattr(self._mem0, "vector_store", None), "client", None)
         await _call_close(getattr(vector_client, "close", None))
+
+
+def _entry(point, metadata, content):
+    mid = _optional_text(metadata.get("message_id"))
+    return (_float_or_zero(metadata.get("timestamp")), mid or str(content).strip(), str(point), bool(mid))
+
+
+def _belongs_to(row, cid, *, require_cid=False):
+    metadata = row.get("metadata") or {}
+    return (metadata.get("conversation_id", None if require_cid else cid) == cid
+            and metadata.get("archive_type", "conversation_message") == "conversation_message"
+            and row.get("user_id", _archive_user_id(cid)) == _archive_user_id(cid))
 
 
 def _archive_user_id(conversation_id: str) -> str:
@@ -306,6 +408,9 @@ def _normalize_archive_records(raw: Any) -> list[ConversationArchiveRecord]:
         ).strip()
         if not content:
             continue
+        # Mem0 promotes role out of metadata on search, get and get_all.
+        if item.get("role") in ("assistant", "user"):
+            metadata["role"] = item["role"]
         role = _role_text(metadata.get("role"))
         user_id = _optional_text(metadata.get("source_user_id"))
         nickname = _optional_text(metadata.get("source_nickname"))
@@ -372,16 +477,6 @@ def _normalize_archive_memory_records(raw: Any) -> list[dict[str, Any]]:
     if not isinstance(items, list):
         return []
     return [item for item in items if isinstance(item, dict)]
-
-
-def _archive_record_sort_key(record: dict[str, Any]) -> tuple[float, str]:
-    metadata = record.get("metadata") if isinstance(record.get("metadata"), dict) else {}
-    payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
-    if not metadata and isinstance(payload.get("metadata"), dict):
-        metadata = payload["metadata"]
-    timestamp = _float_or_zero(metadata.get("timestamp"))
-    memory_id = str(record.get("id") or "")
-    return (timestamp, memory_id)
 
 
 def _exclude_current_message(
