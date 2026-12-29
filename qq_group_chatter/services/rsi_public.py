@@ -1,6 +1,9 @@
 """Approved regular-file Git blobs per path. See docs/source-browser.md."""
 
 PUBLIC = {
+    "qq_group_chatter/services/hybrid_search.py": [
+        "693b6db822fc8a5ff9775999411c728be42526e1"
+    ],
     "qq_group_chatter/services/qq_segments.py": [
         "00817f91b80b6729ec0258aaf7b87dd2c1806fe9"
     ],
@@ -228,6 +231,7 @@ PUBLIC = {
         "7ce26d3a4421ff282949b31804a813f3a94921e7"
     ],
     "qq_group_chatter/app.py": [
+        "7e23c729753e54b9ea08c1d67e4a0f6629af0ea8",
         "fc0eebe736563956024ed3489a46434a188682ac",
         "3f81294aa04dcb3acfe986d91253845e710f7cb8",
         "87165360d6272e761fb5344bd7252a8497fb328d",

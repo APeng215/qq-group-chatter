@@ -4,6 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from qq_group_chatter.services.hybrid_search import HybridStore
+
 from qq_group_chatter.app import (
     MemoryConfigurationError,
     NoopMem0Client,
@@ -12,13 +14,18 @@ from qq_group_chatter.app import (
 )
 
 
-class FakeMemory:
+class FakeMemory(dict):
     created = []
 
     @classmethod
     def from_config(cls, config):
         cls.created.append(config)
-        return {"client": "mem0", "config": config}
+        memory = cls(client="mem0", config=config)
+        memory.vector_store = SimpleNamespace(
+            collection_name="empty",
+            client=SimpleNamespace(scroll=lambda *args, **kwargs: ([], None)),
+        )
+        return memory
 
 
 class BrokenMemory:
@@ -35,6 +42,7 @@ def test_default_mem0_client_uses_mem0_when_deepseek_key_exists(monkeypatch):
 
     client = create_default_mem0_client()
 
+    assert isinstance(client.vector_store, HybridStore)
     assert client["client"] == "mem0"
     assert client["config"]["llm"]["provider"] == "deepseek"
     assert client["config"]["llm"]["config"]["api_key"] == "secret"
@@ -84,6 +92,7 @@ def test_default_mem0_client_uses_configured_fastembed_model(monkeypatch):
 
     client = create_default_mem0_client()
 
+    assert isinstance(client.vector_store, HybridStore)
     assert client["client"] == "mem0"
     assert client["config"]["embedder"]["provider"] == "fastembed"
     assert client["config"]["embedder"]["config"]["model"] == "jinaai/jina-embeddings-v2-base-zh"

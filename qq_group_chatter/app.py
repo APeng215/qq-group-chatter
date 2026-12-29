@@ -149,7 +149,11 @@ def create_default_mem0_client(
         history_db_name=history_db_name,
     )
     try:
-        return Memory.from_config(config)
+        from .services.hybrid_search import HybridStore
+
+        memory = Memory.from_config(config)
+        memory.vector_store = HybridStore(memory.vector_store)
+        return memory
     except Exception as exc:
         raise MemoryConfigurationError(
             "Failed to initialize Mem0 long-term memory. "
