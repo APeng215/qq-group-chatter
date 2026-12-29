@@ -60,9 +60,9 @@ class ImageBrowser:
                 "notes": {"type": "string", "description": "前一批的阅读笔记，不含隐私或原图编码"}},
              "required": ["items"], "additionalProperties": False},
             self.view_images, cacheable=False, snapshot=self.state))
-        if self.service.enabled and "web_search" in base.tools:
+        if self.service.enabled and ("web_search" in base.tools or "group_member_info" in base.tools):
             from .web_pictures import WebPictures
-            self.web = WebPictures(self, base.tools["web_search"])
+            self.web = WebPictures(self, base.tools.get("web_search"))
             self.web.register(registry)
         return registry
 

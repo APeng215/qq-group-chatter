@@ -158,3 +158,44 @@ async def test_rank_and_filter_before_pagination(monkeypatch):
                                "shut_up_timestamp": 1704070800, "qq_level": 12, "is_robot": False}]
     all_members = await tools.call("group_search_members", {}, context=context())
     assert all_members["items"][1] == {"user_id": 2}
+
+
+@pytest.mark.parametrize("fields", [{"qq_level": 55}, {"level": 55}, {"qq_level": 0, "qqLevel": 55}])
+async def test_nero_profile_level_and_group_activity_are_distinct(fields):
+    bot = ProfileBot({"group_id": 100, "user_id": 1, "level": "9", "qq_level": 0}, {"user_id": 1, **fields})
+    result = await registry(bot).call("group_member_info", {"user_id": "1", "include_profile": True}, context=context())
+    assert result["level"] == "9" and result["qq_level"] == 55
+
+
+async def test_nero_ranking_fetches_missing_profiles_once_and_only_in_group():
+    class Nero(Bot):
+        async def call_api(self, action, **params):
+            if action == "get_group_member_list":
+                return [{"group_id": 100, "user_id": i, "qq_level": 0, "level": "9",
+                         "role": "owner" if i == 1 else "member"} for i in (1, 2, 3)] + [
+                    {"group_id": 101, "user_id": 4, "qq_level": 0}]
+            uid = params["user_id"]
+            self.calls.append(uid)
+            return {"user_id": uid if uid != 3 else 999, "qq_level": uid * 10}
+    bot = Nero(None)
+    tools = registry(bot)
+    owner = await tools.call("group_search_members", {"role": "owner"}, context=context())
+    assert owner["total"] == 1 and not bot.calls
+    for offset in (0, 1):
+        result = await tools.call("group_search_members", {"sort_by": "qq_level", "limit": 1, "offset": offset}, context=context())
+        assert result["items"][0]["qq_level"] == 20 - offset*10
+        assert result["missing_qq_levels"] == 1
+    assert bot.calls.count(1) == bot.calls.count(2) == 1 and 4 not in bot.calls
+
+
+async def test_notice_failure_is_not_empty_and_text_only():
+    class Failed(Bot):
+        async def call_api(self, *args, **kwargs):
+            error = RuntimeError("private")
+            error.info = {"wording": "NERONET_ACTION_DISABLED"}
+            raise error
+    result = await registry(Failed(None)).call("group_notices", {}, context=context())
+    assert result["error"] == "notice_disabled" and "private" not in str(result)
+    bot = Bot([{"message": {"text": "集合", "images": ["private"]}, "send_to_new_members": True}])
+    result = await registry(bot).call("group_notices", {}, context=context())
+    assert result["items"] == [{"message": {"text": "集合"}, "send_to_new_member": True}]

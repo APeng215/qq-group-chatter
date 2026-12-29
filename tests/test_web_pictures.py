@@ -45,6 +45,8 @@ def registry():
 
 
 def fetch(url):
+    if url.startswith("https://q1.qlogo.cn/"):
+        return url, {}, BLUE
     if url.startswith("https://www.bing.com/"):
         data = b"""<a class="iusc" m='{"murl":"https://example.org/red"}'></a>
                    <a class="iusc" m='{"murl":"https://example.org/blue"}'></a>"""
@@ -118,21 +120,24 @@ async def test_real_chromium_dynamic_page_and_paging(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("text,wants_image", [
+    ("神奈，把你的头像发出来", True),
+    ("神奈，看看你的头像，别发图", False),
     ("神奈，网上找两张图，把蓝的发我", True),
     ("神奈，刚才说的那两张只看颜色，别发图", False),
     ("神奈，找找红色和蓝色的配图，蓝色那张给我看看", True),
 ])
 async def test_group_entry_harness_select_and_send(monkeypatch, tmp_path, text, wants_image):
     monkeypatch.setattr(web, "get_public", fetch)
+    avatar = "头像" in text
     requests = []
     async def create(**kwargs):
         step = len(requests)
         requests.append(kwargs["messages"])
         if step == 0:
-            name, args = "image_search", {"query": "红色 蓝色"}
+            name, args = ("view_avatar", {"target": "bot"}) if avatar else ("image_search", {"query": "红色 蓝色"})
         elif step == 1 and wants_image:
             info = json.loads(requests[1][-2]["content"])
-            name, args = "send_images", {"ids": [info["images"][1]["id"]]}
+            name, args = "send_images", {"ids": [info["id"] if avatar else info["images"][1]["id"]]}
         else:
             answer = "你指的是蓝色那张吗？" if step == 3 else ("[图片]" if wants_image else "红色和蓝色。")
             return SimpleNamespace(choices=[SimpleNamespace(
@@ -144,7 +149,7 @@ async def test_group_entry_harness_select_and_send(monkeypatch, tmp_path, text, 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     history = ShortTermMemoryService()
     service = ImageUnderstandingService(path=tmp_path / "cache")
-    agent = ChatAgent(DeepSeekChatLLM(api_key="test", client=client), tools=registry(),
+    agent = ChatAgent(DeepSeekChatLLM(api_key="test", client=client), tools=group_registry(None) if avatar else registry(),
                       harness=Harness(history, tmp_path / "session"), image_service=service)
     memory = SimpleNamespace(search=AsyncMock(return_value=LongTermMemoryBundle([], [])),
                              enqueue_ingestion=AsyncMock())
@@ -157,8 +162,8 @@ async def test_group_entry_harness_select_and_send(monkeypatch, tmp_path, text, 
     await _handle_message_event(bot, event, orch)
     assert len(requests) == (3 if wants_image else 2)
     body = requests[1][-1]["content"]
-    assert sum(p["type"] == "image_url" for p in body) == 2
-    assert "网络图片" in str(body)
+    assert sum(p["type"] == "image_url" for p in body) == (1 if avatar else 2)
+    assert ("神奈自己的头像" if avatar else "网络图片") in str(body)
     assert bot.send.await_count == 1
     sent = bot.send.await_args.args[1]
     if wants_image:
@@ -172,7 +177,7 @@ async def test_group_entry_harness_select_and_send(monkeypatch, tmp_path, text, 
         event.raw_message = follow
         await _handle_message_event(bot, event, orch)
         assert len(requests) == 4 and "data:image" not in str(requests[3])
-        assert "image_search" in str(requests[3])
+        assert ("view_avatar" if avatar else "image_search") in str(requests[3])
     else:
         assert sent == "红色和蓝色。"
     for f in tmp_path.rglob("*"):
@@ -197,3 +202,61 @@ def test_transport_rejects_non_public_targets(url, monkeypatch):
     monkeypatch.setattr("socket.getaddrinfo", lambda *a, **kw: pytest.fail("must reject before DNS"))
     with pytest.raises(ImageReadError):
         web.get_public(url)
+
+
+def group_registry(bot):
+    from qq_group_chatter.services.group_tools import GroupTools
+    tools = ToolRegistry()
+    for tool in GroupTools(lambda _: bot).tools():
+        tools.register(tool)
+    return tools
+
+
+async def test_avatars_no_web_search_membership_and_ambiguity(tmp_path, monkeypatch):
+    from dataclasses import replace
+    ctx = replace(context(), bot_user_id="123")
+    bot = SimpleNamespace(call_api=AsyncMock())
+    service = ImageUnderstandingService(path=tmp_path)
+    browser = ImageBrowser(service, ctx, [])
+    tools = browser.bind(group_registry(bot))
+    urls = []
+    def load(url):
+        urls.append(url)
+        return url, {}, RED if "/gh/" in url else BLUE
+    monkeypatch.setattr(web, "get_public", load)
+    async def view(**kw):
+        return await tools.call("view_avatar", kw)
+    bot.call_api.return_value = [{"user_id": 1, "card": "小明"}, {"user_id": 2, "nickname": "小明"}]
+    assert (await view(target="member", query="小明"))["error"] == "ambiguous_member"
+    assert (await view(target="member", query="小红"))["error"] == "member_not_found"
+    bot.call_api.return_value = {"user_id": 1, "group_id": 666}
+    assert "error" in await view(target="member", user_id="1")
+    assert "error" in await view(target="bot", user_id="1")
+    assert "error" in await view(target="member", user_id="1&nk=22")
+    assert not urls
+    bot.call_api.side_effect = [[{"user_id": 1, "card": "小明"}], {"user_id": 1, "group_id": 789}]
+    result = await view(target="member", query="小明")
+    assert "id" in result and "nk=1&" in urls[-1]
+    await view(target="sender")
+    assert "nk=456&" in urls[-1]
+    await view(target="bot")
+    assert "nk=123&" in urls[-1]
+    group = await view(target="group")
+    assert "/gh/789/789/" in urls[-1]
+    snap = browser.take()
+    assert len(snap.outbound_images) == 2 and "群头像" in snap.image_labels[2]
+    assert "神奈自己" in snap.image_labels[1] and browser.take() is None
+    assert (await tools.call("send_images", {"ids": [group["id"]]})).pictures[0]() == RED
+    await browser.close()
+    assert "error" in await tools.call("send_images", {"ids": [group["id"]]})
+    private = ImageBrowser(service, replace(ctx, conversation_type="private", group_id=None), [])
+    assert (await private.bind(group_registry(bot)).call("view_avatar", {"target": "member", "user_id": "1"}))["error"] == "group_only"
+    disabled = ImageBrowser(ImageUnderstandingService(enabled=False, path=tmp_path), ctx, [])
+    assert "view_avatar" not in disabled.bind(group_registry(bot)).tools
+
+
+async def test_avatar_invalid_image_does_not_attach(monkeypatch, tmp_path):
+    monkeypatch.setattr(web, "get_public", lambda url: (url, {}, b"not an image"))
+    owner = ImageBrowser(ImageUnderstandingService(path=tmp_path), context(), [])
+    result = await owner.bind(group_registry(None)).call("view_avatar", {"target": "group"})
+    assert result["error"] == "avatar_unavailable" and owner.take() is None

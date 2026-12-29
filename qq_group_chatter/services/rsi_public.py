@@ -1,6 +1,9 @@
 """Approved regular-file Git blobs per path. See docs/source-browser.md."""
 
 PUBLIC = {
+    "qq_group_chatter/agent/qq_avatars.py": [
+        "7b0608c88f35f189a16d557b8ec0b20744baaa17"
+    ],
     "bot.py": [
         "034f6a25eea567c6d3c7e95c967cc2661d0cb0cb",
         "1b36449ac89bcdcf10e14d54dd83eda3619df660",
@@ -178,6 +181,7 @@ PUBLIC = {
         "21e6525dbf95d2c0e896f2a64b5bd95960b44fb7"
     ],
     "qq_group_chatter/agent/image_browser.py": [
+        "a6c944d78d8d3d4e327ee12a06a007fee0a2f564",
         "21f738d7c55b3bd7a6318a5b7ae9569c47f928b5",
         "376cdd4302f8620f96d0d494e8e9f1be4396fd11",
         "383c69b6c19ebdd1acc00ca63f1f328a7cbd7df9",
@@ -430,6 +434,7 @@ PUBLIC = {
         "e77ba19727b44bc24251b627c74dbdf9165694b1"
     ],
     "qq_group_chatter/services/group_tools.py": [
+        "84b68ace55f3da13ed09d05ada646fe5f4b540c2",
         "12cb7affd66c098cf060319e00e6b73f9c7b4d55",
         "1967e5d97d32d68f5ec3cd85de22f27125e4be30",
         "2e1771629937b3ad23a5b99f38c4bfc5d8be3294",
@@ -580,12 +585,14 @@ PUBLIC = {
         "6450a8093a3b0222421f505ed7a4896d692b756d"
     ],
     "docs/web-pictures.md": [
+        "eee3316cd4162e8112c8ffa59b7b643979b884ea",
         "eb46536ca97d6c9deacad12fff66b5806241da40",
     ],
     "qq_group_chatter/agent/web_page.py": [
         "6047b24e3a1a5c637debbb4b327d82fcbc09760e",
     ],
     "qq_group_chatter/agent/web_pictures.py": [
+        "85cff14bc5d646f95a8600312f8759649ca53760",
         "7108fb51e3abde125be36df17bb45b898dbf6738",
     ],
 }
