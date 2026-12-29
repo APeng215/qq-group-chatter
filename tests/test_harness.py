@@ -14,13 +14,13 @@ from qq_group_chatter.models import (ChatMessage, ConversationContext, LongTermM
 from qq_group_chatter.services.short_term_memory import ShortTermMemoryService
 
 
-@pytest.mark.parametrize(("private", "tool_name", "expected_notice"), [
-    (False, "web_search", True),
-    (True, "web_search", False),
-    (False, "web_fetch", False),
-    (False, None, False),
+@pytest.mark.parametrize(("private", "tool_name"), [
+    (False, "web_search"),
+    (True, "web_search"),
+    (False, "web_fetch"),
+    (False, None),
 ])
-async def test_first_search_notice_without_model_notice(tmp_path, monkeypatch, private, tool_name, expected_notice):
+async def test_first_search_notice_without_model_notice(tmp_path, monkeypatch, private, tool_name):
     from qq_group_chatter.orchestrator import ChatOrchestrator
     from qq_group_chatter.plugins import chat
 
@@ -65,8 +65,7 @@ async def test_first_search_notice_without_model_notice(tmp_path, monkeypatch, p
              GroupMessageEvent(message_type="group", sub_type="normal", group_id=20, **fields))
     await chat._handle_message_event(SimpleNamespace(self_id="201", send=send), event, orch)
     tools = [("tool", "internal query one"), ("tool", "internal query two")] if tool_name else []
-    expected = [("sent", "我看看啊。")] if expected_notice else []
-    assert timeline == expected + tools + [("sent", "查到了。")]
+    assert timeline == tools + [("sent", "查到了。")]
     assert model_calls == (2 if tool_name else 1)
 
 

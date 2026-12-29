@@ -40,7 +40,7 @@ async def test_search_preview_can_be_expanded_without_losing_late_details():
 
 @pytest.mark.parametrize("case", [
     "mixed", "field", "missing", "invalid_notice", "bad_query", "multi", "fetch",
-    "private", "chat", "send_failed",
+    "private", "chat", "send_failed", "echo", "partial",
 ])
 async def test_search_from_qq_event(tmp_path, monkeypatch, case):
     class Event(SimpleNamespace):
@@ -55,6 +55,9 @@ async def test_search_from_qq_event(tmp_path, monkeypatch, case):
     timeline, requests = [], []
     wait = "我去翻翻今晚的流星预报～"
     final = "今晚十点开始。"
+    if case == "partial":
+        wait = "流星雨今晚"
+        final = "流星雨今晚十点开始。"
     url = "https://example.org/sky"
 
     async def send(event, message):
@@ -76,12 +79,22 @@ async def test_search_from_qq_event(tmp_path, monkeypatch, case):
         requests.append(messages)
         step = len(requests)
         calls, content = [], final
+        if case == "echo" and step == 2:
+            content = wait + "\n\n" + final
+        if step > 1:
+            visible = json.dumps(messages, ensure_ascii=False)
+            if case in ("private", "send_failed", "fetch", "bad_query", "missing", "invalid_notice"):
+                assert "本轮已发到群里的接话" not in visible
+            else:
+                assert "本轮已发到群里的接话" in visible and wait in visible
+                assert "直接接着说查到的结果" in visible
         if case != "chat" and (step == 1 or (case == "multi" and step == 2)):
             tool = "web_fetch" if case == "fetch" else "web_search"
             name = "mcp__qq__" + tool
             schema = next(t["function"]["parameters"] for t in tools if t["function"]["name"] == name)
-            if step == 1:
-                assert ("notice" in schema["properties"]) == (not private and case != "fetch")
+            wants_notice = step == 1 and not private and case != "fetch"
+            assert ("notice" in schema["properties"]) == wants_notice
+            assert ("notice" in schema.get("required", [])) == wants_notice
             args = {"query": "流星雨" if step == 1 else "观测时间"}
             content = wait if step == 1 else "我再翻翻～"
             if case == "fetch":
@@ -107,9 +120,7 @@ async def test_search_from_qq_event(tmp_path, monkeypatch, case):
     orchestrator = ChatOrchestrator(short_term_memory=history, long_term_memory=memory, chat_agent=agent)
     await chat._handle_message_event(SimpleNamespace(send=send), event, orchestrator)
 
-    expected = [wait] if case in ("mixed", "field", "multi", "send_failed") else []
-    if case in ("missing", "invalid_notice"):
-        expected.append("我看看啊。")
+    expected = [wait] if case in ("mixed", "field", "multi", "send_failed", "echo", "partial") else []
     if case == "fetch":
         expected.append(("fetch", {"url": url}))
     elif case not in ("chat", "bad_query"):

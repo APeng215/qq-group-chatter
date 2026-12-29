@@ -214,6 +214,15 @@ class TurnBridge:
         if ordinary:
             system = self.system
             states = {t.name: t.snapshot(self.context) for t in self.allowed.values() if t.snapshot}
+            if self.notice.sent_text:
+                # Visible on this turn only, never written into Harness history.
+                states["本轮已发到群里的接话"] = self.notice.sent_text
+                current["content"] = (
+                    "你已经在群里接过话了，原句见实时状态的「本轮已发到群里的接话」。"
+                    "把它当作你刚说完的上一句，直接接着说查到的结果或还没查清的地方。"
+                    "不要重新开场，已经说过的称呼、口头禅、问题复述和等待语都不用再说或换个说法重讲。\n"
+                    + current["content"]
+                )
             # A newly requested page belongs after the tool results. Keep this
             # provider-only message out of the persisted Harness conversation.
             if self.browser and self.browser.pending and self.browser.pending.outbound_images and messages[-1]["role"] == "tool":
