@@ -129,7 +129,7 @@ class Weather:
                 "city": {"type": "string", "minLength": 1, "maxLength": 100},
                 "region": {"type": "string", "maxLength": 50}},
              "required": ["action"], "additionalProperties": False},
-            self.configure, requires_context=True, cacheable=False)
+            self.configure, requires_context=True, group_only=True, cacheable=False)
 
     def read(self):
         return json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}

@@ -24,9 +24,9 @@ class TeamTools:
                 {"type": "object", "properties": {
                     "action": {"type": "string", "enum": ["list", "add", "remove"]},
                     "user_id": {"type": "string", "pattern": "^[0-9]+$", "maxLength": 20}},
-                 "required": ["action"], "additionalProperties": False}, self.roster, requires_context=True, cacheable=False),
+                 "required": ["action"], "additionalProperties": False}, self.roster, requires_context=True, group_only=True, cacheable=False),
             AgentTool("weishu_summon", "仅当本轮用户明确要求召集卫戍协议队友时调用。向当前群发送真正的@消息；不同请求之间没有冷却，即使刚召集过也可立即响应新的明确请求。每次请求只调用一次，不自动重试。成功只表示已喊人，不代表有人答应来。若有人没喊到，简短说明。不要再发一遍召集文字。",
-                {"type": "object", "properties": {}, "additionalProperties": False}, self.summon, requires_context=True),
+                {"type": "object", "properties": {}, "additionalProperties": False}, self.summon, requires_context=True, group_only=True),
         ]
 
     @staticmethod

@@ -39,6 +39,23 @@ CHAT_AGENT_SYSTEM_PROMPT = "\n".join(
         ),
     )
 )
+GROUP_RULES = load_prompt("group_rules.txt")
+PRIVATE_RULES = load_prompt("private_rules.txt")
+RSI_RULES = load_prompt("rsi_rules.txt")
+SCHEDULED_RULES = load_prompt("scheduled_rules.txt")
+
+
+def chat_system_prompt(context: ConversationContext, tools) -> str:
+    """Use the same stable rules for the SDK and every model step in a turn."""
+    parts = [CHAT_AGENT_SYSTEM_PROMPT,
+             GROUP_RULES if context.conversation_type == "group" else PRIVATE_RULES]
+    if "rsi_project" in tools or "rsi_propose" in tools:
+        parts.append(RSI_RULES)
+    if context.scheduled_task_id:
+        parts.append(SCHEDULED_RULES)
+    return "\n".join(parts)
+
+
 CHAT_SEARCH_GROUNDED_PROMPT_TEMPLATE = load_prompt("chat_search_grounded.txt")
 CHAT_SEARCH_GROUNDED_SYSTEM_PROMPT = "\n".join(
     (

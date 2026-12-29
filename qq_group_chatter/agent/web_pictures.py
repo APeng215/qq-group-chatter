@@ -84,20 +84,23 @@ class WebPictures:
 
     def register(self, registry):
         string = {"type": "string", "minLength": 1}
-        def add(name, desc, props, required, execute):
+        def add(name, desc, props, required, execute, private_variant=None):
             registry.register(AgentTool(name, desc, {
                 "type": "object", "properties": props, "required": required,
-                "additionalProperties": False}, execute, cacheable=False))
+                "additionalProperties": False}, execute, cacheable=False, private_variant=private_variant))
 
         if "group_member_info" in registry.tools:
             from .qq_avatars import AvatarViewer
             viewer = AvatarViewer(self, registry)
+            private = AgentTool("view_avatar", "查看你自己(bot)或当前发言者(sender)的QQ头像，下一次推理可见。",
+                {"type": "object", "properties": {"target": {"type": "string", "enum": ["bot", "sender"]}},
+                 "required": ["target"], "additionalProperties": False}, viewer.view, cacheable=False)
             add("view_avatar", "按需查看当前群头像(group)、神奈自己的头像(bot)、发言者头像(sender)或本群成员头像(member)。"
                 "member 传 user_id 或 query（昵称或群名片），重名要问清再看，群主先查 role=owner。"
                 "下一次推理可见，需要发给用户时再用 send_images 选 id。",
                 {"target": {"type": "string", "enum": ["group", "bot", "sender", "member"]},
                  "user_id": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
-                 "query": {**string, "maxLength": 128, "pattern": r"\S"}}, ["target"], viewer.view)
+                 "query": {**string, "maxLength": 128, "pattern": r"\S"}}, ["target"], viewer.view, private)
         if self.search:
             add("image_search", "按关键词搜索公网图片，下一次推理可见候选缩略图。可换关键词或翻页。不会自动发图。",
                 {"query": {**string, "maxLength": 128, "pattern": r"\S"},

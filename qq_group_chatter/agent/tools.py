@@ -29,6 +29,8 @@ class AgentTool:
     requires_context: bool = False
     cacheable: bool = True
     snapshot: Callable[[Any], dict] | None = None
+    group_only: bool = False
+    private_variant: AgentTool | None = None
 
     def definition(self) -> dict[str, Any]:
         return {"type": "function", "function": {"name": self.name,

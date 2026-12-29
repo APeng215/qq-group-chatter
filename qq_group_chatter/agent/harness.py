@@ -19,7 +19,7 @@ from qq_group_chatter.models import ImageSnapshot
 from qq_group_chatter.observability import log_event
 from qq_group_chatter.services.mentions import mention_text
 from qq_group_chatter.time_utils import current_time_text
-from .chat_agent import (CHAT_AGENT_SYSTEM_PROMPT, ChatReplyDecision, _format_addressed_to_bot,
+from .chat_agent import (ChatReplyDecision, _format_addressed_to_bot,
     _format_conversation_archive, _format_current_speaker, _format_current_user_message,
     _format_memory_warning, _format_quoted_message, _format_short_term_history)
 from .harness_bridge import TurnBridge
@@ -146,7 +146,7 @@ class Harness:
                     cwd=str(directory), runtime_cwd=process_dir,
                     dsh_home=str(directory / "home"), patches=(str(patch),),
                     base_url=url, api_key=bridge.key, request_timeout_seconds=agent.limits.round_timeout,
-                    env={"DSH_SYSTEM_PROMPT": CHAT_AGENT_SYSTEM_PROMPT, "QQ_MCP_URL": url + "/mcp",
+                    env={"DSH_SYSTEM_PROMPT": bridge.system, "QQ_MCP_URL": url + "/mcp",
                          "QQ_MCP_AUTH": "Bearer " + bridge.key})
 
                 stage = "start"

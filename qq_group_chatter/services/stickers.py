@@ -175,7 +175,7 @@ class Stickers:
     def tools(self):
         def tool(name, desc, props, required, handler):
             return AgentTool(name, desc, {"type":"object", "properties":props, "required":required,
-                "additionalProperties":False}, handler, requires_context=True, cacheable=False)
+                "additionalProperties":False}, handler, requires_context=True, group_only=True, cacheable=False)
         text = {"type":"string", "minLength":1, "maxLength":300, "pattern":r"\S"}
         return [
             tool("sticker_collect", "仅群友明确让你收藏或教你用表情时，收藏随本条发来或直接引用的图片。hint 填群友教的用法，position 是原消息内从1起的位置。不要猜选历史图片。",

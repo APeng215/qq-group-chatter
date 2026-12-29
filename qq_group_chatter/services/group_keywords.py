@@ -35,7 +35,7 @@ class GroupKeywords:
                 "action": {"type": "string", "enum": ["list", "add", "remove", "set", "reset"]},
                 "keywords": {"type": "array", "items": {"type": "string", "minLength": 1}}},
              "required": ["action"], "additionalProperties": False},
-            self.configure, requires_context=True, cacheable=False)
+            self.configure, requires_context=True, group_only=True, cacheable=False)
 
     async def configure(self, *, context, action, keywords=None):
         if not context or context.conversation_type != "group" or not context.group_id or not context.bot_user_id:

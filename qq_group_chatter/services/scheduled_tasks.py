@@ -41,15 +41,16 @@ class ScheduledTasks:
         self.slots = asyncio.Semaphore(4)
 
     def tool(self):
-        return AgentTool("scheduled_task",
-            "设置或修改定时委托，包括提醒、创作、查询及到点调用工具执行操作。每条任务独立，按事项、对象和时间选 id。口头答应不能生效。create 必填 text 和时间。"
+        common = (
+            "设置或修改定时委托，包括提醒、创作、查询及到点调用工具执行操作。create 必填 text 和时间。"
             "at 是北京时间 YYYY-MM-DD HH:MM，delay_minutes 是从现在起几分钟，二选一。"
-            "repeat 默认 once，daily 每天，weekly 每周。所有任务到点都由正常聊天模型执行。"
-            "text 是你结合前文为未来执行编写的独立提示词，明确当时要做的动作、条件、对象、所需信息及输出，"
-            "消解代词和相对日期，不照抄用户话语，不提前编造结果。只有要求原样发送时才引用指定文案。"
-            "群里提醒本人可用 mention_me=true。提醒其他群友时先确认身份，在 text 中写 [at:实际QQ号]，可多人，届时真实@。"
-            "群内所有人共享任务，私聊独立。list 查看当前会话全部待办。update 修改、cancel 取消，均需 list 返回的 id。"
-            "update 只传要改的字段，默认保留原提醒对象。改对象用含新[at:QQ号]的 text，改为提醒当前发言者用 mention_me=true，取消所有提及用 mention_me=false。",
+            "repeat 默认 once，daily 每天，weekly 每周。到点唤醒本会话执行。"
+            "list 查看当前会话全部待办。update 修改、cancel 取消，均需 list 返回的 id。update 只传要改的字段。")
+        instructions = ("写给到点执行的神奈。用动作开头，补全对象、条件、时间基准和输出，消解代词和相对日期。"
+                        "不照抄口语或预写结果，指定逐字文案例外。")
+        tool = AgentTool("scheduled_task", common +
+            "群内提醒本人用 mention_me=true，无需在 text 重复@；只提醒别人时先确认身份，text 写 [at:实际QQ号]，可多人，届时真实@。"
+            "修改时默认保留原提醒对象。改对象用含新[at:QQ号]的 text，改为提醒当前发言者用 mention_me=true，取消所有提及用 mention_me=false。",
             {"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["create", "list", "update", "cancel"]},
                 "id": {"type": "string", "pattern": "^[a-f0-9]{12}$"},
@@ -57,11 +58,17 @@ class ScheduledTasks:
                 "delay_minutes": {"type": "integer", "minimum": 1, "maximum": 525600},
                 "repeat": {"type": "string", "enum": ["once", "daily", "weekly"]},
                 "text": {"type": "string", "minLength": 1, "pattern": r"\S",
-                         "description": "写给到点执行的神奈的指令。用动作开头，补全前文指代，不填用户原话或预写的聊天回复。"
-                                        "例如：提醒[at:12345]去图书馆还书，说明今天是最后一天。"},
+                         "description": instructions + "例如：提醒[at:12345]去图书馆还书，说明今天是最后一天。"},
                 "mention_me": {"type": "boolean"}},
              "required": ["action"], "additionalProperties": False},
             self.configure, requires_context=True, cacheable=False, snapshot=self.snapshot)
+
+        props = dict(tool.parameters["properties"])
+        del props["mention_me"]
+        props["text"] = {**props["text"], "description": instructions + "例如：提醒委托人去图书馆还书。"}
+        private = replace(tool, description=common + "私聊只发给当前用户，不能@，text 不写提及标记。",
+                          parameters={**tool.parameters, "properties": props})
+        return replace(tool, private_variant=private)
 
     @staticmethod
     def _scope_key(scope):

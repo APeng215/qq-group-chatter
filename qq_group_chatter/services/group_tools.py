@@ -160,9 +160,9 @@ class GroupTools:
         for name, description, properties, required, action in specs:
             async def execute(*, context, _action=action, **arguments):
                 return await self.query(_action, context, **arguments)
-            result.append(AgentTool(name, description + " 字段缺失表示接口未提供，不能据此推断；结果不作为长期记忆事实来源。",
+            result.append(AgentTool(name, description,
                 {"type": "object", "properties": properties, "required": required, "additionalProperties": False},
-                execute, requires_context=True))
+                execute, requires_context=True, group_only=True))
         return result
 
     async def query(self, action, context, **arguments):

@@ -111,14 +111,16 @@ def build_prompts_snapshot() -> dict[str, Any]:
     from importlib.resources import files
     from qq_group_chatter.prompt_loader import parse_prompt_bundle
     from qq_group_chatter.agent.chat_agent import (
-        CHAT_AGENT_SYSTEM_PROMPT, CHAT_AGENT_PROMPT_TEMPLATE,
+        CHAT_AGENT_SYSTEM_PROMPT, CHAT_AGENT_PROMPT_TEMPLATE, GROUP_RULES, PRIVATE_RULES,
         CHAT_SEARCH_GROUNDED_SYSTEM_PROMPT, CHAT_SEARCH_GROUNDED_PROMPT_TEMPLATE,
         ERROR_NOTICE_PROMPT_TEMPLATE,
     )
     from qq_group_chatter.services.long_term_memory_planner import PLANNER_SYSTEM_PROMPT, PLANNER_PROMPT_TEMPLATE
 
     groups = [
-        {"key": "chat", "title": "普通聊天", "system": CHAT_AGENT_SYSTEM_PROMPT, "user": CHAT_AGENT_PROMPT_TEMPLATE},
+        {"key": "chat", "title": "普通聊天（共用规则）", "system": CHAT_AGENT_SYSTEM_PROMPT, "user": CHAT_AGENT_PROMPT_TEMPLATE},
+        {"key": "group", "title": "群聊（不含可选规则）", "system": CHAT_AGENT_SYSTEM_PROMPT + "\n" + GROUP_RULES, "user": CHAT_AGENT_PROMPT_TEMPLATE},
+        {"key": "private", "title": "私聊（不含可选规则）", "system": CHAT_AGENT_SYSTEM_PROMPT + "\n" + PRIVATE_RULES, "user": CHAT_AGENT_PROMPT_TEMPLATE},
         {"key": "search", "title": "搜索增强（兼容路径）", "system": CHAT_SEARCH_GROUNDED_SYSTEM_PROMPT, "user": CHAT_SEARCH_GROUNDED_PROMPT_TEMPLATE},
         {"key": "planner", "title": "长期记忆 Planner", "system": PLANNER_SYSTEM_PROMPT, "user": PLANNER_PROMPT_TEMPLATE},
         {"key": "notice", "title": "记忆异常通知", "system": CHAT_AGENT_SYSTEM_PROMPT, "user": ERROR_NOTICE_PROMPT_TEMPLATE},
