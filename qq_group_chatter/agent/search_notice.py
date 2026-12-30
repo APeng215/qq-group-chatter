@@ -13,6 +13,71 @@ from qq_group_chatter.observability import log_event
 from qq_group_chatter.prompt_loader import load_prompt
 
 SEARCH_BEFORE = load_prompt("search_before.txt")
+_QUOTED = re.compile(r'「([^」\n]+)」|“([^”\n]+)”|"([^"\n]+)"')
+
+
+class RuleQuotes:
+    """Resolve verbatim quotations to their sources. Only the model assigns timing."""
+
+    def __init__(self, rules):
+        sources = {}
+        for rule in rules:
+            for match in _QUOTED.finditer(rule):
+                text = match[match.lastindex].strip(" ，。！？、～~,.!?")
+                if text:
+                    sources.setdefault(text, set()).add(rule)
+        self.sources = sources
+        self.pattern = (re.compile("|".join(map(re.escape, sorted(sources, key=len, reverse=True))))
+                        if len(sources) > 1 else None)
+        self.joined = set()
+        self.evidence = set()
+
+    def pairs(self, text):
+        if not self.pattern:
+            return
+        prev = None
+        for cur in self.pattern.finditer(text):
+            if prev and self.sources[prev[0]].isdisjoint(self.sources[cur[0]]):
+                gap = text[prev.end():cur.start()]
+                if not any(c.isalnum() or c == "\n" for c in gap):
+                    yield prev, cur
+            prev = cur
+
+    def resolve_checkpoint(self, messages):
+        """Annotate the provider copy only. Never rewrite user quotes or stored history."""
+        if not self.pattern:
+            return []
+        for message in messages:
+            text = message.get("content", "")
+            if (message["role"] != "user" or not isinstance(text, str)
+                    or not text.startswith("This is an automatically generated checkpoint")):
+                continue
+            head, start, rest = text.partition("<compacted-summary>")
+            summary, end, tail = rest.partition("</compacted-summary>")
+            if not (start and end):
+                continue
+            pieces, pos = [], 0
+            for left, right in self.pairs(summary):
+                # Consecutive sentences can already describe two distinct stages.
+                if any(c in "。！？；.!?;" for c in summary[left.end():right.start()]):
+                    continue
+                self.joined.add((left[0], right[0]))
+                self.evidence.update(self.sources[left[0]], self.sources[right[0]])
+                pieces.extend((summary[pos:right.start()], "〔另一条群约定〕"))
+                pos = right.start()
+            if pieces:
+                message["content"] = head + start + "".join(pieces) + summary[pos:] + end + tail
+        # A second compaction may replace the checkpoint between search and answer.
+        return sorted(self.evidence)
+
+    def ambiguous(self, text):
+        for left, right in self.pairs(text):
+            if (left[0], right[0]) in self.joined or not any(
+                c.isalnum() for c in text[:left.start()] + text[right.end():]
+            ):
+                self.evidence.update(self.sources[left[0]], self.sources[right[0]])
+                return True
+        return False
 
 
 def clean_notice(value: object) -> str | None:
@@ -27,12 +92,14 @@ def clean_notice(value: object) -> str | None:
 
 
 class SearchNotice:
-    def __init__(self, context, sender):
+    def __init__(self, context, sender, rules=()):
         self.sender = sender if getattr(context, "conversation_type", None) == "group" else None
+        self.quotes = RuleQuotes(rules if self.sender else ())
         self.text = None
         self.sent_text = None
         self.call_id = None
         self.result_opening = None
+        self.skipped_join = False
 
     def describe(self, definitions, name="web_search"):
         # Definitions are request-local, but the original parameter schema is shared.
@@ -108,6 +175,8 @@ class SearchNotice:
             return
         sender, self.sender = self.sender, None
         line = self.text
+        if self.result_opening and self.quotes.ambiguous(self.result_opening):
+            self.result_opening = None
         # Never send the model's reserved closing phrase before the lookup.
         # Only preserve a separate, complete preceding clause, not a cut word.
         if line and self.result_opening:
@@ -115,6 +184,10 @@ class SearchNotice:
             if phrase and phrase in line:
                 prefix = line.partition(phrase)[0]
                 line = prefix.strip() if prefix.endswith(tuple(" ，。！？、～~,.!?")) else None
+        if line and self.quotes.ambiguous(line):
+            self.skipped_join = True
+            log_event("search_notice_skipped", mode="joined_rules")
+            return
         if not line or line.strip() == str(args.get("query", "")).strip():
             log_event("search_notice_skipped", mode="missing_or_invalid")
             return

@@ -144,10 +144,21 @@ class LongTermMemoryService:
             recency_weight=self._recency_weight,
             time_decay_seconds=self._time_decay_seconds,
         )
+        rules = ()
+        store = getattr(self._mem0, "vector_store", None)
+        if context.conversation_type == "group" and hasattr(type(store), "conversation_rules"):
+            try:
+                rules = await asyncio.to_thread(
+                    store.conversation_rules, conversation_memory_id(context), context.conversation_id
+                )
+            except Exception as exc:
+                # Optional quotation provenance must not discard successful topical recall.
+                record_error("conversation_rules", exc)
         return LongTermMemoryBundle(
             user_memories=user_memories,
             conversation_memories=conversation_memories,
             global_memories=global_memories,
+            conversation_rules=rules,
         )
 
     async def _run_worker(self) -> None:

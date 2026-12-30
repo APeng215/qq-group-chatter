@@ -135,7 +135,8 @@ class Harness:
                 "定时执行记录：" + str(context.scheduled_task_id) if context.scheduled_task_id else
                 "当前用户消息：" + _format_current_user_message(context, user_message)]
             prompt = "\n".join(lines)
-            bridge = TurnBridge(agent, context, prompt, transient, image_snapshot, on_search_start, browser, history)
+            bridge = TurnBridge(agent, context, prompt, transient, image_snapshot, on_search_start,
+                                browser, history, rules=long_term_memory.conversation_rules)
             # Only the active provider turn needs the executable instruction.
             if context.scheduled_task_id:
                 lines[-1] = "当前定时触发：" + user_message

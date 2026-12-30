@@ -250,12 +250,14 @@ async def test_due_search_survives_mid_turn_compaction_and_followup(tmp_path, mo
     requests, searches, notices, summaries = [], [], [], []
     instruction = "查询CP33公告，最终回复开头说星星回来了"
     notice = "我翻翻展会公告。"
+    rules = ("查前说「先去看看」。", "查后说「星星回来了」。")
+    merged = "先去看看～星星回来了"
 
     async def invoke(messages, *, tools, **kw):
         if "CONTEXT CHECKPOINT COMPACTION" in messages[-1]["content"]:
             summaries.append(messages)
             assert not tools and instruction not in str(messages)
-            return ToolModelResponse("轮次摘要", [], None, "stop", None, {"prompt_tokens": 1000})
+            return ToolModelResponse("轮次摘要：" + merged, [], None, "stop", None, {"prompt_tokens": 1000})
         requests.append(messages)
         assert any(t["function"]["name"] == "mcp__qq__web_search" for t in tools)
         if len(requests) == 1:
@@ -264,6 +266,7 @@ async def test_due_search_survives_mid_turn_compaction_and_followup(tmp_path, mo
             return ToolModelResponse("", [call], None, "tool_calls", None, {"prompt_tokens": 4000})
         if len(requests) == 2:
             assert summaries and instruction in str(messages) and notice in str(messages)
+            assert merged not in str(messages) and all(rule in str(messages) for rule in rules)
             assert any(m["role"] == "tool" and "展会周五开票" in m["content"] for m in messages)
             text = "星星回来了，周五开票。"
         else:
@@ -285,7 +288,7 @@ async def test_due_search_survives_mid_turn_compaction_and_followup(tmp_path, mo
         (ctx, "刚刚说哪天？", "周五。"),
     ]:
         answer = await agent.generate_reply(context=context, user_message=question, short_term_messages=[],
-            long_term_memory=LongTermMemoryBundle([], []), on_search_start=notices.append)
+            long_term_memory=LongTermMemoryBundle([], [], conversation_rules=rules), on_search_start=notices.append)
         assert answer.content == expected
     assert searches == ["CP33"] and notices == [notice]
     assert len(requests) == 3

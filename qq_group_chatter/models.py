@@ -234,6 +234,8 @@ class LongTermMemoryBundle:
     user_memories: list[LongTermMemoryRecord]
     conversation_memories: list[LongTermMemoryRecord]
     global_memories: list[LongTermMemoryRecord] = field(default_factory=list)
+    # For resolving quotations in Harness checkpoints, outside planner candidates.
+    conversation_rules: tuple[str, ...] = field(default=(), repr=False)
 
     def as_prompt_section(self, context: ConversationContext) -> str:
         sections: list[str] = []

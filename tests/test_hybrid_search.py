@@ -1,10 +1,18 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from mem0.vector_stores.qdrant import Qdrant
 from qdrant_client import QdrantClient
 
+from qq_group_chatter.models import (
+    build_group_conversation_context,
+    build_private_conversation_context,
+    conversation_memory_id,
+)
 from qq_group_chatter.services.hybrid_search import HybridStore, terms
+from qq_group_chatter.services.long_term_memory import LongTermMemoryService
 
 
 @pytest.fixture
@@ -60,6 +68,95 @@ def test_filters_are_rechecked(store):
     h = HybridStore(store)
     put(h, "星空地图", vec=[1.0, 0.0])
     assert h.search("星空", [1.0, 0.0], 3, {"user_id": "a", "role": "assistant"}) == []
+
+
+def put_rule(store, text, **fields):
+    key = str(uuid4())
+    payload = dict(
+        data=text, user_id="a", conversation_id="here",
+        kind="conversation_rule", scope="conversation",
+    )
+    store.insert([[0.8, 0.6]], [payload | fields], [key])
+    return key
+
+
+def test_conversation_rules_are_scoped_and_active_after_rebuild(store):
+    put_rule(store, "出发前打招呼")
+    put_rule(store, "返程时报平安", expiration_date="2999-01-01")
+    put_rule(store, "已过期", expiration_date="2000-01-01")
+    put_rule(store, "其他所有者", user_id="b")
+    put_rule(store, "其他会话", conversation_id="there")
+    put_rule(store, "个人约定", scope="user")
+    put_rule(store, "普通偏好", kind="preference")
+    put_rule(store, "历史原话", archive_type="conversation_message")
+    hybrid = HybridStore(store)
+    rules = hybrid.conversation_rules("a", "here")
+    assert isinstance(rules, tuple)
+    assert sorted(rules) == sorted(["出发前打招呼", "返程时报平安"])
+    assert hybrid.conversation_rules("b", "here") == ("其他所有者",)
+    assert hybrid.conversation_rules("a", "there") == ("其他会话",)
+    assert hybrid.conversation_rules("b", "there") == ()
+
+
+def test_conversation_rules_follow_edits_and_deletion(store):
+    hybrid = HybridStore(store)
+    key = put_rule(hybrid, "旧约定")
+    snapshot = hybrid.conversation_rules("a", "here")
+    assert snapshot == ("旧约定",)
+    hybrid.update(key, payload={"data": "新约定"})
+    assert hybrid.conversation_rules("a", "here") == ("新约定",)
+    assert snapshot == ("旧约定",)
+    for field, disabled, restored in [
+        ("kind", "preference", "conversation_rule"),
+        ("scope", "user", "conversation"),
+        ("expiration_date", "2000-01-01", None),
+        ("user_id", "b", "a"),
+        ("conversation_id", "there", "here"),
+    ]:
+        hybrid.update(key, payload={field: disabled})
+        assert hybrid.conversation_rules("a", "here") == ()
+        hybrid.update(key, payload={field: restored})
+        assert hybrid.conversation_rules("a", "here") == ("新约定",)
+    assert hybrid.conversation_rules("b", "here") == ()
+    assert hybrid.conversation_rules("a", "there") == ()
+    assert HybridStore(store).conversation_rules("a", "here") == ("新约定",)
+    hybrid.delete(key)
+    assert hybrid.conversation_rules("a", "here") == ()
+    assert HybridStore(store).conversation_rules("a", "here") == ()
+
+
+async def test_extra_rules_are_group_only_and_outside_normal_recall(store, monkeypatch):
+    fields = dict(user_id="42", message_id="m", nickname="小林", timestamp=1700000000)
+    group = build_group_conversation_context(group_id="7", **fields)
+    private = build_private_conversation_context(**fields)
+    hybrid = HybridStore(store)
+    rule = "出发前先招呼一声"
+    put_rule(
+        hybrid, rule, user_id=conversation_memory_id(group),
+        conversation_id=group.conversation_id,
+    )
+    lookup = Mock(wraps=hybrid.conversation_rules)
+    monkeypatch.setattr(hybrid, "conversation_rules", lookup)
+
+    def recall(query, *, filters, top_k):
+        if filters["user_id"] == conversation_memory_id(group):
+            return [{"id": "regular", "memory": "周日一起露营"}]
+        return []
+
+    mem0 = SimpleNamespace(vector_store=hybrid, search=recall)
+    service = LongTermMemoryService(mem0_client=mem0, planner=None, top_k=1)
+    bundle = await service.search("哪天露营？", group)
+    lookup.assert_called_once_with(conversation_memory_id(group), group.conversation_id)
+    assert bundle.conversation_rules == (rule,)
+    prompt = bundle.as_prompt_section(group)
+    assert "周日一起露营" in prompt and rule not in prompt
+    lookup.reset_mock()
+    assert (await service.search("哪天露营？", private)).conversation_rules == ()
+    lookup.assert_not_called()
+    lookup.side_effect = RuntimeError("unavailable")
+    degraded = await service.search("哪天露营？", group)
+    assert degraded.conversation_rules == ()
+    assert degraded.as_prompt_section(group) == prompt
 
 
 def test_chinese_and_identifiers():

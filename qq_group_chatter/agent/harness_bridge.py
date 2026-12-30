@@ -95,7 +95,7 @@ class LocalServer(uvicorn.Server):
 
 
 class TurnBridge:
-    def __init__(self, agent, context, prompt, transient, images, notice, browser=None, history=()):
+    def __init__(self, agent, context, prompt, transient, images, notice, browser=None, history=(), *, rules=()):
         self.llm, self.registry, self.limits = agent._llm, agent.tools, agent.limits
         self.materials = None
         self.browser = browser
@@ -111,7 +111,7 @@ class TurnBridge:
             self.registry.register(self.materials.tool())
         self.context, self.prompt, self.transient = context, prompt, transient
         self.active_prompt = self.resume_prompt = prompt
-        self.images, self.notice = images, SearchNotice(context, notice)
+        self.images, self.notice = images, SearchNotice(context, notice, rules)
         self.key = secrets.token_hex(32)
         self.models = self.executions = 0
         self.cache = {}
@@ -231,6 +231,12 @@ class TurnBridge:
                 current["content"] = current["content"].replace(self.prompt, self.active_prompt, 1)
             system = self.system
             states = {t.name: t.snapshot(self.context) for t in self.allowed.values() if t.snapshot}
+            if "web_search" in self.allowed:
+                rules = self.notice.quotes.resolve_checkpoint(messages)
+                if rules:
+                    states["相邻表达的本群原始约定（分别判断适用时机，勿连读）"] = rules
+                if self.notice.skipped_join:
+                    states["本轮搜索"] = "查前接话未发送，不再补发。请按查后的约定接结果。"
             if self.notice.sent_text:
                 # Visible on this turn only, never written into Harness history.
                 # If compaction removed the call, supply the original line as data.

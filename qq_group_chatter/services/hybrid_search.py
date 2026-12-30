@@ -31,6 +31,7 @@ class HybridStore:
     def __init__(self, store):
         self._store = store
         self._archive = {}
+        self._rules = {}
         self._lock = threading.RLock()
         self._db = sqlite3.connect(
             ":memory:", check_same_thread=False, isolation_level=None
@@ -47,7 +48,8 @@ class HybridStore:
                 offset=cursor,
                 limit=4096,
                 with_vectors=False,
-                with_payload=["user_id", "conversation_id", "archive_type", "data"],
+                with_payload=["user_id", "conversation_id", "archive_type", "data",
+                              "kind", "scope", "expiration_date"],
             )
             for row in rows:
                 self._put(row.id, row.payload or {})
@@ -73,6 +75,7 @@ class HybridStore:
         if row:
             self._db.execute("DELETE FROM idx WHERE rowid=?", (row[0],))
             self._archive.get(row[1:], {}).pop(key, None)
+            self._rules.get(row[1:3], {}).pop(key, None)
 
     def _put(self, key, payload):
         if payload.get("archive_type") == "conversation_message":
@@ -82,6 +85,12 @@ class HybridStore:
                 payload["archive_type"],
             )
             self._archive.setdefault(scope, {})[key] = None
+        elif (payload.get("kind") == "conversation_rule" and payload.get("scope") == "conversation"
+              and isinstance(payload.get("data"), str)):
+            owner = (payload.get("user_id"), payload.get("conversation_id"))
+            self._rules.setdefault(owner, {})[key] = {
+                "data": payload["data"], "expiration_date": payload.get("expiration_date")
+            }
         row = self._db.execute(
             "INSERT INTO docs VALUES(?,?,?,?)",
             (
@@ -113,7 +122,7 @@ class HybridStore:
                 vector is not None
                 or payload
                 and payload.keys()
-                & {"data", "user_id", "conversation_id", "archive_type"}
+                & {"data", "user_id", "conversation_id", "archive_type", "kind", "scope", "expiration_date"}
             ):
                 self._remove(vector_id)
                 point = self._store.get(vector_id)
@@ -126,6 +135,14 @@ class HybridStore:
             result = self._store.delete(vector_id)
             self._remove(vector_id)
             return result
+
+    def conversation_rules(self, owner, cid):
+        """Read the same live group rules even when the topic has no semantic overlap."""
+        from mem0.memory.main import _payload_is_expired
+
+        with self._lock:
+            rules = tuple(self._rules.get((owner, cid), {}).values())
+        return tuple(item["data"] for item in rules if not _payload_is_expired(item))
 
     def keyword_search(self, query, top_k=5, filters=None):
         return None  # Already fused in search, including hits outside the dense pool.

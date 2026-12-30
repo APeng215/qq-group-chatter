@@ -2,6 +2,7 @@
 
 PUBLIC = {
     "qq_group_chatter/services/hybrid_search.py": [
+        "7adff0636004a646f27c738d36a6aa71f4725bb3",
         "693b6db822fc8a5ff9775999411c728be42526e1"
     ],
     "qq_group_chatter/services/qq_segments.py": [
@@ -173,6 +174,7 @@ PUBLIC = {
         "fd4decae4314a368b9b4814f4e62766f3c50d238"
     ],
     "qq_group_chatter/agent/harness.py": [
+        "86a2d19cd06006b836aeb9c51186fd3a4cf1f383",
         "b399ad3a6ca9ce5ec3efa357a56438bd3a7cdb07",
         "eeeca8a38da17d557fb96c9c0f3d7c2e8178b445",
         "85bc7f00d15cb9d521989fc8f32ec9b38ca5d05b",
@@ -190,6 +192,7 @@ PUBLIC = {
         "fec9f475a8b079566ede16c94df4894356dcb9a9"
     ],
     "qq_group_chatter/agent/harness_bridge.py": [
+        "8a259f3168795d208f9ffb276fedbe519c0144af",
         "2fba5fce05fa01a8f046730e65c9e8ea8d7e739f",
         "2194acb7e9aa8ae0432901783290b0759027011f",
         "d62794159b06a74e16c2d4e2d10b3d4e70023e83",
@@ -223,6 +226,7 @@ PUBLIC = {
         "1ba38df2f197d2aa8037c265ed508ccf62d75d72"
     ],
     "qq_group_chatter/agent/search_notice.py": [
+        "513109328f0375992d80d4f5c55acb0d3f728d87",
         "ae424f068a11a6d40809d531284013d9f5257477",
         "f7e0cb7108383dd226ee9dc0f4edca156055b54f",
         "84caa69bfe7be04adb800e225084da36664680d0",
@@ -326,6 +330,7 @@ PUBLIC = {
         "36bb2ede69d3a9143a4f1014b0dcb19064e11ea2"
     ],
     "qq_group_chatter/models.py": [
+        "79ebafd45f0f1c10efa05899cae1febfd9ee8511",
         "f8aeea9bf3d1ea402f7ae753ac01b1c4e030e366",
         "8090167c0f87de127d6cebf6a9e223d8bbcbd8bf",
         "ea4bfe7883ee51e5f41749b371235ed27b997a7e",
@@ -498,6 +503,7 @@ PUBLIC = {
         "ea57f62b14d951d70e6e73601cedcb08c28bb8f1"
     ],
     "qq_group_chatter/services/long_term_memory.py": [
+        "24b4e31bc7dd54dbadc41638da3333a2220ac9c1",
         "1ce8c3c3f3cddbdd6d7e65dc373aa39b677b3102",
         "0d39f103c4fc34c0b52ddcf9f79540bde1064053",
         "2b7fd3d75f7dfc49e4765beb873056ac13e12222",
