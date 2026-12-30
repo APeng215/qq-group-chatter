@@ -9,7 +9,7 @@ import pytest
 from qq_group_chatter.agent.chat_agent import ChatAgent
 from qq_group_chatter.agent.deepseek_llm import ToolModelResponse
 from qq_group_chatter.agent.harness import Harness
-from qq_group_chatter.models import LongTermMemoryBundle
+from qq_group_chatter.models import LongTermMemoryBundle, LongTermMemoryRecord
 from qq_group_chatter.orchestrator import ChatOrchestrator
 from qq_group_chatter.plugins import chat
 from qq_group_chatter.services.deepseek_search import DeepSeekSearchClient
@@ -40,7 +40,7 @@ async def test_search_preview_can_be_expanded_without_losing_late_details():
 
 @pytest.mark.parametrize("case", [
     "mixed", "field", "missing", "invalid_notice", "bad_query", "multi", "fetch",
-    "private", "chat", "send_failed", "echo", "partial",
+    "private", "chat", "send_failed", "echo", "partial", "learned",
 ])
 async def test_search_from_qq_event(tmp_path, monkeypatch, case):
     class Event(SimpleNamespace):
@@ -55,6 +55,11 @@ async def test_search_from_qq_event(tmp_path, monkeypatch, case):
     timeline, requests = [], []
     wait = "我去翻翻今晚的流星预报～"
     final = "今晚十点开始。"
+    memories = LongTermMemoryBundle([], [])
+    if case == "learned":
+        wait, final = "我去翻星图啦～", "星图翻完啦，今晚十点开始。"
+        memories.conversation_memories.append(LongTermMemoryRecord(
+            "style", "查前说我去翻星图啦，查完说星图翻完啦。", {}))
     if case == "partial":
         wait = "流星雨今晚"
         final = "流星雨今晚十点开始。"
@@ -79,6 +84,15 @@ async def test_search_from_qq_event(tmp_path, monkeypatch, case):
         requests.append(messages)
         step = len(requests)
         calls, content = [], final
+        if case == "learned":
+            assert "旧摘要" in messages[0]["content"]
+            assert memories.conversation_memories[0].content in str(messages)
+            assert ("查后口头禅" in str(messages)) == (step > 1)
+            if step == 1:
+                plan = next(t["function"] for t in tools if t["function"]["name"].endswith("web_search"))
+                desc = plan["parameters"]["properties"]["notice"]["description"]
+                assert "搜索开始前" in desc and "留给最终回复" in desc
+                assert "星图" not in desc
         if case == "echo" and step == 2:
             content = wait + "\n\n" + final
         if step > 1:
@@ -88,6 +102,9 @@ async def test_search_from_qq_event(tmp_path, monkeypatch, case):
             else:
                 assert "本轮已发到群里的接话" in visible and wait in visible
                 assert "直接接着说查到的结果" in visible
+                delivered = [m for m in messages if m["role"] == "assistant" and m["content"] == wait]
+                assert len(delivered) == 1
+                assert delivered[0]["tool_calls"][0]["function"]["name"].endswith("web_search")
         if case != "chat" and (step == 1 or (case == "multi" and step == 2)):
             tool = "web_fetch" if case == "fetch" else "web_search"
             name = "mcp__qq__" + tool
@@ -95,23 +112,26 @@ async def test_search_from_qq_event(tmp_path, monkeypatch, case):
             wants_notice = step == 1 and not private and case != "fetch"
             assert ("notice" in schema["properties"]) == wants_notice
             assert ("notice" in schema.get("required", [])) == wants_notice
+            assert ("result_opening" in schema.get("required", [])) == wants_notice
             args = {"query": "流星雨" if step == 1 else "观测时间"}
             content = wait if step == 1 else "我再翻翻～"
             if case == "fetch":
                 args = {"url": url}
             elif case == "bad_query":
                 args = {"query": " "}
-            elif case in ("field", "invalid_notice", "missing"):
+            elif case in ("field", "learned", "invalid_notice", "missing"):
                 content = ""
                 if case != "missing":
-                    args["notice"] = wait if case == "field" else "[CQ:at,qq=all]"
+                    args["notice"] = wait if case in ("field", "learned") else "[CQ:at,qq=all]"
+            if case == "learned":
+                args.update(notice=wait + "星图翻完啦，我看看。", result_opening="星图翻完啦")
             calls = [dict(id=f"call_{step}", type="function", function=dict(
                 name=name, arguments=json.dumps(args, ensure_ascii=False)))]
         return ToolModelResponse(content, calls, "private reasoning", "tool_calls" if calls else "stop", None)
 
     monkeypatch.setenv("WEB_SEARCH_MAX_RESULTS", "5")
     history = ShortTermMemoryService()
-    memory = SimpleNamespace(search=AsyncMock(return_value=LongTermMemoryBundle([], [])),
+    memory = SimpleNamespace(search=AsyncMock(return_value=memories),
                              enqueue_ingestion=AsyncMock())
     model = SimpleNamespace(model="deepseek-flash", ainvoke_messages=invoke, trace_store=None)
     agent = ChatAgent(model, harness=Harness(history, tmp_path))
@@ -120,7 +140,7 @@ async def test_search_from_qq_event(tmp_path, monkeypatch, case):
     orchestrator = ChatOrchestrator(short_term_memory=history, long_term_memory=memory, chat_agent=agent)
     await chat._handle_message_event(SimpleNamespace(send=send), event, orchestrator)
 
-    expected = [wait] if case in ("mixed", "field", "multi", "send_failed", "echo", "partial") else []
+    expected = [wait] if case in ("mixed", "field", "multi", "send_failed", "echo", "partial", "learned") else []
     if case == "fetch":
         expected.append(("fetch", {"url": url}))
     elif case not in ("chat", "bad_query"):

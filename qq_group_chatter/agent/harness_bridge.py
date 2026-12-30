@@ -24,6 +24,7 @@ from qq_group_chatter.observability import case_context, LLM_LATENCY_SECONDS, lo
 
 PREFIX = "mcp__qq__"
 CHECKPOINT_SYSTEM = load_prompt("checkpoint_system.txt")
+SEARCH_AFTER = load_prompt("search_after.txt")
 
 
 def messages_for_client(body):
@@ -232,13 +233,12 @@ class TurnBridge:
             states = {t.name: t.snapshot(self.context) for t in self.allowed.values() if t.snapshot}
             if self.notice.sent_text:
                 # Visible on this turn only, never written into Harness history.
-                states["本轮已发到群里的接话"] = self.notice.sent_text
-                current["content"] = (
-                    "你已经在群里接过话了，原句见实时状态的「本轮已发到群里的接话」。"
-                    "把它当作你刚说完的上一句，直接接着说查到的结果或还没查清的地方。"
-                    "不要重新开场，已经说过的称呼、口头禅、问题复述和等待语都不用再说或换个说法重讲。\n"
-                    + current["content"]
-                )
+                # If compaction removed the call, supply the original line as data.
+                attached = self.notice.attach_sent_line(messages)
+                states["本轮已发到群里的接话"] = True if attached else self.notice.sent_text
+                if self.notice.result_opening:
+                    states["仅供最终回复使用的查后口头禅"] = self.notice.result_opening
+                current["content"] = SEARCH_AFTER + "\n" + current["content"]
             # A newly requested page belongs after the tool results. Keep this
             # provider-only message out of the persisted Harness conversation.
             if self.browser and self.browser.pending and self.browser.pending.outbound_images and messages[-1]["role"] == "tool":
