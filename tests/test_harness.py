@@ -166,7 +166,8 @@ async def test_schedule_refresh_and_legacy_history(tmp_path):
     assert answer.content == "done" and len(scheduler.read()) == 1
     assert "legacy-0" in requests[0][-1]["content"]
     assert "test-reminder" not in requests[0][-1]["content"]
-    assert "test-reminder" in requests[1][1]["content"]
+    assert "test-reminder" not in requests[1][1]["content"]
+    assert "test-reminder" in str(requests[1][-2]["tool_calls"])
     assert requests[1][-1]["role"] == "tool"
 
 
@@ -236,3 +237,55 @@ async def test_only_transmitted_images_get_context(tmp_path):
         else:
             assert [part["type"] for part in body] == ["text"]
             assert "本轮图片对应文本" not in body[0]["text"] and "[图1]" not in body[0]["text"]
+
+
+async def test_due_search_survives_mid_turn_compaction_and_followup(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from qq_group_chatter.agent import harness
+
+    monkeypatch.setattr(harness, "PATCH", harness.PATCH.replace("0.09", "0.005")
+                        .replace("retainTokens: 8000", "retainTokens: 100")
+                        .replace("8192", "4096"))
+    history = ShortTermMemoryService()
+    requests, searches, notices, summaries = [], [], [], []
+    instruction = "查询CP33公告，最终回复开头说星星回来了"
+    notice = "我翻翻展会公告。"
+
+    async def invoke(messages, *, tools, **kw):
+        if "CONTEXT CHECKPOINT COMPACTION" in messages[-1]["content"]:
+            summaries.append(messages)
+            assert not tools and instruction not in str(messages)
+            return ToolModelResponse("轮次摘要", [], None, "stop", None, {"prompt_tokens": 1000})
+        requests.append(messages)
+        assert any(t["function"]["name"] == "mcp__qq__web_search" for t in tools)
+        if len(requests) == 1:
+            call = dict(id="call_a", type="function", function=dict(name="mcp__qq__web_search",
+                        arguments=json.dumps({"query": "CP33", "notice": notice})))
+            return ToolModelResponse("", [call], None, "tool_calls", None, {"prompt_tokens": 4000})
+        if len(requests) == 2:
+            assert summaries and instruction in str(messages) and notice in str(messages)
+            assert any(m["role"] == "tool" and "展会周五开票" in m["content"] for m in messages)
+            text = "星星回来了，周五开票。"
+        else:
+            assert instruction not in str(messages) and notice not in str(messages)
+            text = "周五。"
+        return ToolModelResponse(text, [], None, "stop", None, {"prompt_tokens": 1000})
+
+    async def search(query):
+        searches.append(query)
+        return {"answer": "展会周五开票" + "文" * 20000}
+
+    llm = SimpleNamespace(ainvoke_messages=invoke, model="deepseek-flash", trace_store=None)
+    agent = ChatAgent(llm, harness=Harness(history, tmp_path))
+    agent.tools.register(AgentTool("web_search", "search", {"type": "object",
+                         "properties": {"query": {"type": "string"}}}, search))
+    ctx = ConversationContext("qq_group:1", "group", "1", "1", "200", None, "tester", 1700000000, bot_user_id="3")
+    for context, question, expected in [
+        (replace(ctx, scheduled_task_id="abc"), instruction, "星星回来了，周五开票。"),
+        (ctx, "刚刚说哪天？", "周五。"),
+    ]:
+        answer = await agent.generate_reply(context=context, user_message=question, short_term_messages=[],
+            long_term_memory=LongTermMemoryBundle([], []), on_search_start=notices.append)
+        assert answer.content == expected
+    assert searches == ["CP33"] and notices == [notice]
+    assert len(requests) == 3

@@ -462,3 +462,16 @@ async def test_calendar_rejects_conflicts_and_accepts_long_delays(env):
     assert not env.tasks.read()
     assert (await create(env, delay_minutes=600000))["created"]
     assert (await create(env, cron="0 7 1 * *"))["at"].startswith("2027-01-01T07:00")
+
+
+async def test_automatic_state_excludes_instructions_but_list_can_identify_tasks(env):
+    text = "每次开头说星星回来了"
+    key = (await create(env, text=text, delay_minutes=1, repeat="daily"))["id"]
+    env.time += timedelta(minutes=1)
+    await env.tasks.deliver(key, env.tasks.read()[key])
+    state = env.tasks.snapshot(env.group)
+    assert state["pending"][0]["id"] == state["recent_since_start"][0]["id"] == key
+    assert text not in str(state)
+    details = await env.tasks.configure(action="list", context=env.group)
+    assert details["tasks"][0]["text"] == details["recent_since_start"][0]["text"] == text
+    assert text not in str(await env.tasks.configure(action="list", context=env.private))

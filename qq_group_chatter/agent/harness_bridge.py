@@ -17,11 +17,13 @@ from starlette.responses import Response
 import uvicorn
 
 from qq_group_chatter.models import StickerReply
+from qq_group_chatter.prompt_loader import load_prompt
 from .search_notice import SearchNotice
 from .tools import turn_data
 from qq_group_chatter.observability import case_context, LLM_LATENCY_SECONDS, log_event, observe_duration
 
 PREFIX = "mcp__qq__"
+CHECKPOINT_SYSTEM = load_prompt("checkpoint_system.txt")
 
 
 def messages_for_client(body):
@@ -107,6 +109,7 @@ class TurnBridge:
             self.materials = GroupMaterials(context, history, browser.web if browser else None)
             self.registry.register(self.materials.tool())
         self.context, self.prompt, self.transient = context, prompt, transient
+        self.active_prompt = self.resume_prompt = prompt
         self.images, self.notice = images, SearchNotice(context, notice)
         self.key = secrets.token_hex(32)
         self.models = self.executions = 0
@@ -206,12 +209,25 @@ class TurnBridge:
             raise RuntimeError("model limit")
         self.models += 1
         messages = messages_for_client(body)
-        # Only ordinary turns have the QQ marker. Compaction has its own system prompt.
-        current = next((m for m in reversed(messages) if m["role"] == "user"), None)
-        ordinary = current is not None and self.prompt in current["content"]
+        # The SDK uses the same system and tool definitions for checkpoints and
+        # chat. A checkpoint may contain the original prompt, and a continuation
+        # may have only a summary, tool pairs and a runtime reminder left.
+        tail = messages[-1] if messages else {}
+        # Pinned dsh 0.3.0rc2 uses a dedicated 4096-token summary request.
+        compaction = (body.get("max_tokens") == 4096 and tail.get("role") == "user"
+                      and "You are performing a CONTEXT CHECKPOINT COMPACTION." in tail["content"])
+        ordinary = not compaction
         states = {}
         definitions = []
         if ordinary:
+            current = next((m for m in reversed(messages)
+                            if m["role"] == "user" and self.prompt in m["content"]), None)
+            if current is None:
+                current = dict(role="user", content=self.resume_prompt)
+                messages.append(current)
+                log_event("harness_prompt_restored", attempt=self.models)
+            elif self.prompt != self.active_prompt:
+                current["content"] = current["content"].replace(self.prompt, self.active_prompt, 1)
             system = self.system
             states = {t.name: t.snapshot(self.context) for t in self.allowed.values() if t.snapshot}
             if self.notice.sent_text:
@@ -241,9 +257,7 @@ class TurnBridge:
                 definitions.append(definition)
             self.notice.describe(definitions, PREFIX + "web_search")
         else:
-            system = body.get("system", "")
-            if isinstance(system, list):
-                system = "\n".join(b.get("text", "") for b in system)
+            system = CHECKPOINT_SYSTEM
         messages.insert(0, dict(role="system", content=system))
         last = ((self.limits.model_calls and self.models >= self.limits.model_calls)
                 or (self.limits.tool_calls and self.executions >= self.limits.tool_calls))

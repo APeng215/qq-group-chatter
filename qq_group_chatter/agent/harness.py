@@ -125,16 +125,23 @@ class Harness:
                            for m in history if m.attachments and m.message_id in sent_ids]
                 if sources:
                     transient += "\n本轮图片对应文本：" + _format_short_term_history(sources)
-            prompt = "\n".join([
+            lines = [
                 f"conversation_type: {context.conversation_type}",
                 "补充的历史消息（仅供参考）：" + _format_short_term_history(new) if new else "",
                 "当前时间：" + current_time_text(),
                 ("定时任务委托人：" if context.scheduled_task_id else "当前发言者：") + _format_current_speaker(context),
                 "当前消息指向：" + _format_addressed_to_bot(context),
                 _format_quoted_message(context, history),
-                "当前定时触发：" + user_message if context.scheduled_task_id else
-                "当前用户消息：" + _format_current_user_message(context, user_message)])
+                "定时执行记录：" + str(context.scheduled_task_id) if context.scheduled_task_id else
+                "当前用户消息：" + _format_current_user_message(context, user_message)]
+            prompt = "\n".join(lines)
             bridge = TurnBridge(agent, context, prompt, transient, image_snapshot, on_search_start, browser, history)
+            # Only the active provider turn needs the executable instruction.
+            if context.scheduled_task_id:
+                lines[-1] = "当前定时触发：" + user_message
+                bridge.active_prompt = "\n".join(lines)
+            # Never replay the large backlog that triggered compaction.
+            bridge.resume_prompt = "\n".join([lines[0], *lines[2:]])
             patch = directory / "qq.yml"
             patch.write_text(PATCH, encoding="utf8")
             async with AsyncExitStack() as stack:
