@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>神奈 · 轮次追踪</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body><header>
+<div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#146356"/><path d="M5 17h5l3-8 5 15 3-9 2 2h4" stroke="white" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/></svg>
+<b>神奈</b><span>/</span>轮次追踪</div>
+<div class="right"><span id="health">正在连接</span><span id="stamp"></span><label><input type="checkbox" id="auto"> 自动刷新</label><button id="refresh">刷新</button></div></header>
+<div id="error" role="alert" hidden></div>
+<main><aside><div class="filters"><div class="between"><strong>最近轮次</strong><small id="total"></small></div>
+<input type="search" id="search" placeholder="搜索提问、回复摘要、工具或 ID" aria-label="搜索轮次">
+<div class="row"><select id="component" aria-label="类型"><option value="chat_agent">聊天</option><option value="all">全部调用</option><option value="group">群聊</option><option value="private">私聊</option><option value="aux">后台任务</option></select>
+<select id="filter" aria-label="状态"><option value="all">全部状态</option><option value="bad">异常</option><option value="tools">使用工具</option><option value="images">已选图</option><option value="web">联网搜索</option></select></div></div>
+<div id="list"></div></aside>
+<section id="detail" aria-live="polite"><div class="empty">正在读取近期记录…</div></section></main></body></html>
