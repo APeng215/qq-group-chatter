@@ -13,6 +13,7 @@ from qq_group_chatter.agent import web_pictures as web
 from qq_group_chatter.agent.chat_agent import ChatAgent
 from qq_group_chatter.agent.deepseek_llm import DeepSeekChatLLM
 from qq_group_chatter.agent.harness import Harness
+from qq_group_chatter.agent.harness_bridge import media_response_text
 from qq_group_chatter.agent.image_browser import ImageBrowser
 from qq_group_chatter.agent.tools import AgentTool, ToolRegistry
 from qq_group_chatter.models import (LongTermMemoryBundle, PendingAssistantReply,
@@ -119,14 +120,15 @@ async def test_real_chromium_dynamic_page_and_paging(monkeypatch, tmp_path):
         await owner.close()
 
 
-@pytest.mark.parametrize("text,wants_image", [
-    ("神奈，把你的头像发出来", True),
-    ("神奈，看看你的头像，别发图", False),
-    ("神奈，网上找两张图，把蓝的发我", True),
-    ("神奈，刚才说的那两张只看颜色，别发图", False),
-    ("神奈，找找红色和蓝色的配图，蓝色那张给我看看", True),
+@pytest.mark.parametrize("text,wants_image,caption", [
+    ("神奈，把你的头像发出来", True, ""),
+    ("神奈，看看你的头像，别发图", False, ""),
+    ("神奈，网上找两张图，把蓝的发我", True, ""),
+    ("神奈，刚才说的那两张只看颜色，别发图", False, ""),
+    ("神奈，找找红色和蓝色的配图，蓝色那张给我看看", True, ""),
+    ("神奈，搜张蓝色的配图，顺便告诉我它叫什么", True, "叫蓝星。"),
 ])
-async def test_group_entry_harness_select_and_send(monkeypatch, tmp_path, text, wants_image):
+async def test_group_entry_harness_select_and_send(monkeypatch, tmp_path, text, wants_image, caption):
     monkeypatch.setattr(web, "get_public", fetch)
     avatar = "头像" in text
     requests = []
@@ -140,6 +142,8 @@ async def test_group_entry_harness_select_and_send(monkeypatch, tmp_path, text, 
             name, args = "send_images", {"ids": [info["id"] if avatar else info["images"][1]["id"]]}
         else:
             answer = "你指的是蓝色那张吗？" if step == 3 else ("[图片]" if wants_image else "红色和蓝色。")
+            if step == 2 and caption:
+                answer += " " + caption
             return SimpleNamespace(choices=[SimpleNamespace(
                 message={"content": answer}, finish_reason="stop")], usage=None)
         message = {"content": "", "tool_calls": [{"id": f"call_{step}", "type": "function",
@@ -164,7 +168,11 @@ async def test_group_entry_harness_select_and_send(monkeypatch, tmp_path, text, 
     body = requests[1][-1]["content"]
     assert sum(p["type"] == "image_url" for p in body) == (1 if avatar else 2)
     assert ("神奈自己的头像" if avatar else "网络图片") in str(body)
-    assert bot.send.await_count == 1
+    assert bot.send.await_count == 1 + bool(caption)
+    if caption:
+        assert bot.send.await_args_list[0].args[1] == caption
+        history_items = await history.get_recent(context().conversation_id)
+        assert [m.content for m in history_items if m.role == "assistant"] == [caption, "[图片]"]
     sent = bot.send.await_args.args[1]
     if wants_image:
         assert sent.type == "image" and sent.data.get("sub_type") != 1
@@ -177,12 +185,27 @@ async def test_group_entry_harness_select_and_send(monkeypatch, tmp_path, text, 
         event.raw_message = follow
         await _handle_message_event(bot, event, orch)
         assert len(requests) == 4 and "data:image" not in str(requests[3])
+        if caption:
+            assert any(m["role"] == "assistant" and m["content"] == caption for m in requests[3])
+            assert "[图片] " + caption not in str(requests[3])
         assert ("view_avatar" if avatar else "image_search") in str(requests[3])
     else:
         assert sent == "红色和蓝色。"
     for f in tmp_path.rglob("*"):
         if f.is_file():
             assert b"data:image/" not in f.read_bytes()
+
+
+def test_media_tokens_only_at_boundaries_for_matching_attachments():
+    photo = web.StickerReply("", "", (web.WebPicture(BLUE),))
+    both = web.StickerReply("", "", (*photo.pictures, lambda: RED))
+    assert media_response_text("[图片] [图片] 说明 [图片]", photo) == "说明"
+    assert media_response_text("[图片]\n\n说明\n\n[图片]\n\n第二段", photo) == "说明\n\n第二段"
+    assert media_response_text("[图片]\n[表情包]", both) == "[图片]"
+    assert media_response_text("[表情包] 一起发 [图片]", both) == "一起发"
+    for literal in ("[表情包] 说明", "「[图片]」表示附件", "这里的 [图片] 是什么意思？", "[图片]是什么意思？"):
+        assert media_response_text(literal, photo) == literal
+    assert media_response_text("[图片] 说明", web.StickerReply("", "", ())) == "[图片] 说明"
 
 
 async def test_partial_failure():

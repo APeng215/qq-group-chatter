@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager, nullcontext
+from dataclasses import replace
 import hmac
 import json
+import re
 import secrets
 import time
 from uuid import uuid4
@@ -16,7 +18,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 import uvicorn
 
-from qq_group_chatter.models import StickerReply
+from qq_group_chatter.models import StickerReply, WebPicture
 from qq_group_chatter.prompt_loader import load_prompt
 from .search_notice import SearchNotice
 from .tools import turn_data
@@ -25,6 +27,21 @@ from qq_group_chatter.observability import case_context, LLM_LATENCY_SECONDS, lo
 PREFIX = "mcp__qq__"
 CHECKPOINT_SYSTEM = load_prompt("checkpoint_system.txt")
 SEARCH_AFTER = load_prompt("search_after.txt")
+
+
+def media_response_text(text: str, media: StickerReply) -> str:
+    """Consume standalone attachment tokens before the SDK saves the assistant turn."""
+    markers = {"[图片]" if isinstance(load, WebPicture) else "[表情包]" for load in media.pictures}
+    if not any(marker in text for marker in markers):
+        return text
+    # Only at paragraph boundaries. Quoted markers and prose about them stay intact.
+    parts = []
+    for part in re.split(r"\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*", text):
+        words = [m for m in re.finditer(r"\S+", part) if m[0] not in markers]
+        if words:
+            parts.append(part[words[0].start():words[-1].end()])
+    # The SDK requires non-empty content. Harness consumes a single media-only token.
+    return "\n\n".join(parts) or ("[图片]" if "[图片]" in markers else "[表情包]")
 
 
 def messages_for_client(body):
@@ -183,7 +200,6 @@ class TurnBridge:
                 value = StickerReply(value.caption or self.sticker.caption, value.fallback,
                                      self.sticker.pictures + value.pictures)
             self.sticker = value
-            from qq_group_chatter.models import WebPicture
             photos = sum(isinstance(load, WebPicture) for load in value.pictures)
             value = {"本轮累计待发表情数": len(value.pictures) - photos, "已选好，无需重复选择": True}
             if photos:
@@ -292,6 +308,8 @@ class TurnBridge:
             raise ValueError("incomplete model response")
         if ordinary:
             reply = self.notice.prepare(reply, PREFIX + "web_search")
+            if self.sticker and not reply.tool_calls and reply.content:
+                reply = replace(reply, content=media_response_text(reply.content, self.sticker))
         return Response(event_stream(self.llm.model, reply), media_type="text/event-stream")
 
     async def __call__(self, scope, receive, send):
