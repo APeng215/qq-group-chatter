@@ -373,15 +373,22 @@ def create_default_application(
         image_service=image_service,
     )
     admin_id = _read_int("RSI_ADMIN_QQ", 0)
-    if setting("RSI_ENABLED", "false").lower() == "true" and admin_id > 0:
+    general = setting("RSI_ENABLED", "false").lower() == "true"
+    cases = setting("RSI_BAD_CASE_ENABLED", "false").lower() == "true" and setting("RSI_EXECUTOR", "local") == "mac"
+    if (general or cases) and admin_id > 0:
         from qq_group_chatter.services.rsi_live import LiveRSI
         live = LiveRSI(admin_id, resolved_chat_llm,
                        Path(setting("MEM0_DIR", ".mem0")) / "rsi", setting("RSI_NODE", ""))
         if setting("RSI_EXECUTOR", "local") == "mac":
             from qq_group_chatter.services.mac_delivery import Delivery
             live.delivery = Delivery(live, ".mem0/rsi")
-        for tool in live.tools():
-            tools.register(tool)
+        if general:
+            for tool in live.tools():
+                tools.register(tool)
+        if cases:
+            from qq_group_chatter.services.rsi_cases import BadCases
+            for tool in BadCases(live, trace=llm_trace_store.database if llm_trace_store.enabled else None).tools():
+                tools.register(tool)
         orchestrator.live_rsi = live
     for tool in TeamTools(record_sent_message=orchestrator.record_sent_message).tools():
         tools.register(tool)

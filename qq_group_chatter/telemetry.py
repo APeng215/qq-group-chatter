@@ -14,7 +14,7 @@ import time
 
 from .time_utils import LOCAL_TIMEZONE
 
-IDENTIFIERS = set("round_id run_id trace_id conversation_id_hash message_id_hash source_message_hash sender_hash user_id_hash task_id job_id revision candidate".split())
+IDENTIFIERS = set("round_id run_id trace_id sent_id_hash bot_id_hash conversation_id_hash message_id_hash source_message_hash sender_hash user_id_hash task_id job_id revision candidate".split())
 LABELS = set("event result route conversation_type component stage error_type tool action scope kind mode source decision engine thinking model finish status origin code".split())
 NUMBERS = set("""duration_ms delay_seconds mentions keyword quoted paragraphs part images short_term archive
 user_memories conversation_memories global_memories memory_warning queue_size operations index attempt
@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS by_time ON events(t);
 CREATE INDEX IF NOT EXISTS by_event ON events(event,t);
 CREATE INDEX IF NOT EXISTS by_round ON events(round_id,t);
+CREATE INDEX IF NOT EXISTS by_receipt ON events(json_extract(data,'$.sent_id_hash'))
+ WHERE json_extract(data,'$.sent_id_hash') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS by_trace ON events(trace_id,t) WHERE trace_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS by_task ON events(task_id,t) WHERE task_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS by_job ON events(job_id,t) WHERE job_id IS NOT NULL;

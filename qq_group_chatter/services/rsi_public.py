@@ -38,6 +38,7 @@ PUBLIC = {
         "6888adf5c0e6647eb368c6407d97bda297477ae2"
     ],
     "docs/rsi.md": [
+        "03baa4e39d28c6da116fa32d9b0b392f7bea3622",
         "0cb364b7159b6d2afe0c40e595b31ee4c9f2febb",
         "788ec2f5db4552e6b41ee5519228fa1720faa318",
         "7c9b049f7389748f3af5ff3577e11e83214aa278",
@@ -112,6 +113,7 @@ PUBLIC = {
         "235b7395c0852ba9084c7d701c180678105fe4ca"
     ],
     "qq_group_chatter/agent/chat_agent.py": [
+        "077ba134ffad093c58d2152eec731edd7344a803",
         "1a88f42cce9ce6074e9a28ef746dacd2f3809c7c",
         "0124d3062f4fcc61569e19e884fb74a4d477458f",
         "0164c2639d0df7fbf35a8561947aacb9ffe1a66c",
@@ -227,6 +229,7 @@ PUBLIC = {
         "1ba38df2f197d2aa8037c265ed508ccf62d75d72"
     ],
     "qq_group_chatter/agent/search_notice.py": [
+        "1f260c73539697a582083c2c2a5b82a9c5062156",
         "513109328f0375992d80d4f5c55acb0d3f728d87",
         "ae424f068a11a6d40809d531284013d9f5257477",
         "f7e0cb7108383dd226ee9dc0f4edca156055b54f",
@@ -242,6 +245,7 @@ PUBLIC = {
         "7ce26d3a4421ff282949b31804a813f3a94921e7"
     ],
     "qq_group_chatter/app.py": [
+        "de167dc1e74258d7304e2bae1a5cbfe71a0fbfb1",
         "7e23c729753e54b9ea08c1d67e4a0f6629af0ea8",
         "fc0eebe736563956024ed3489a46434a188682ac",
         "3f81294aa04dcb3acfe986d91253845e710f7cb8",
@@ -411,6 +415,7 @@ PUBLIC = {
         "0ddc691bd73e1cc05113995978a45b1bf4869603"
     ],
     "qq_group_chatter/plugins/chat.py": [
+        "e2d5b7ad0ce4604d3babe703373b7db7b4da0821",
         "b7aa43cd2723de90ee9e08ae42c298937f22accc",
         "fee5fffd77acc81e2e9220b5d8432c40e8606582",
         "b6ce4e6cb1a3fc12999dd27ef153154f6165d5e6",
@@ -547,11 +552,13 @@ PUBLIC = {
         "f134e867592807ba7ab9966e34b27347ae93d28a"
     ],
     "qq_group_chatter/services/mac_delivery.py": [
+        "13dd33a2ec9cd77874905ee2fd9b54fa5aea65e1",
         "26ebdfe8fd5e69eeee6ca026a12d3fdfd8b2a661",
         "4c2217f980930fd1a660d25e1f264b6cb211e2a7",
         "528953fd5e7b66c96feef0b8f527f3abf08038e2"
     ],
     "qq_group_chatter/services/mac_queue.py": [
+        "d1d0373c47f5ff08a06ef33c2c51c05251204d67",
         "2281b463b71ab3a57f6c6ef2446f6abf24173132",
         "745648958bef294bb4bd531d9ef65bf3bca3ff59",
         "f5368c018637ab10b633ddf77e7d229c0b02be4b"
@@ -569,6 +576,7 @@ PUBLIC = {
         "f2f3a510ba22b9b57514140da41a74bfc92ebc97"
     ],
     "qq_group_chatter/services/rsi_draft.py": [
+        "ee34077eaa1f5e2e3b19d7bcc228d88d2ec44f09",
         "4ac671ea0c7686f8a37ca92cee47c246509309b1",
         "ad2dfdcef248199f1801a6294054f90df566d349",
         "fa76db67230f6e3a7bb06a2025c780d441854440"
@@ -640,6 +648,7 @@ PUBLIC = {
         "e2af43702f3882357ba8fbd80b4813b3d410a1de"
     ],
     "qq_group_chatter/telemetry.py": [
+        "d95890b9bfbf4efee632c416823b204a22aad2dd",
         "32df2cd453e1bb6e7e9bebfbb0c8d2ac898eb4d0"
     ],
     "qq_group_chatter/time_utils.py": [

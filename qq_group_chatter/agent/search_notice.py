@@ -93,6 +93,7 @@ def clean_notice(value: object) -> str | None:
 
 class SearchNotice:
     def __init__(self, context, sender, rules=()):
+        self.context = context
         self.sender = sender if getattr(context, "conversation_type", None) == "group" else None
         self.quotes = RuleQuotes(rules if self.sender else ())
         self.text = None
@@ -195,8 +196,9 @@ class SearchNotice:
             async with asyncio.timeout(2):
                 result = sender(line)
                 if inspect.isawaitable(result):
-                    await result
+                    result = await result
             self.sent_text = line
-            log_event("search_notice_sent", mode="model")
+            from qq_group_chatter.services.reply_delivery import receipt_fields
+            log_event("search_notice_sent", mode="model", **receipt_fields(self.context, result))
         except Exception as exc:
             log_event("search_notice_failed", error_type=type(exc).__name__)

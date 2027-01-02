@@ -7,7 +7,7 @@ from time import time, perf_counter
 from uuid import uuid4
 from qq_group_chatter.services.qq_segments import describe, resources
 from qq_group_chatter.services.mentions import mention_error
-from qq_group_chatter.services.reply_delivery import reply_lock, send_parts
+from qq_group_chatter.services.reply_delivery import receipt_fields, reply_lock, send_parts
 from qq_group_chatter.services.group_keywords import KEYWORD_ENABLED as CHAT_KEYWORD_TRIGGER_ENABLED, group_keywords
 from qq_group_chatter.models import PendingAssistantReply, ImageAttachment, QuotedMessage
 from qq_group_chatter.observability import case_context, conversation_log_fields, hash_identifier, log_event, record_error
@@ -121,7 +121,7 @@ async def _route_message(bot, event, context, text, orchestrator):
         except Exception as exc:
             record_error("group_repeat_send", exc)
             return
-        log_event("repeat_sent")
+        log_event("repeat_sent", **receipt_fields(context, result))
         await orchestrator.record_sent_message(context=context, content=text,
             message_id=_optional_event_text(_segment_value(result, "message_id")))
 
@@ -415,8 +415,8 @@ async def _handle_regular_chat(
     orchestrator: ChatOrchestrator,
 ) -> None:
     attachments = _image_attachments_from_event(event)
-    async def send_search_notice(text: str) -> None:
-        await bot.send(event, text)
+    async def send_search_notice(text: str):
+        return await bot.send(event, text)
 
     reply = await orchestrator.handle_message(
         context=context,

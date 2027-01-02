@@ -67,8 +67,12 @@ class Delivery:
             log_event("rsi_verified", job_id=key, result=outcome)
         row = self.queue.notice(self.live.admin_id)
         if row:
+            job = json.loads(row["body"])
+            label = "RSI"
+            if job.get("spec", {}).get("case"):
+                label = f"修复 · {job['spec']['name']} · {row['id'][:10]}"
             receipt = await self.live.inbox.deliver(row["bot"], row["owner"],
-                f"RSI v{row['version']} · {RESULTS[row['result']]}")
+                f"{label} v{row['version']} · {RESULTS[row['result']]}")
             if type(receipt) is int:
                 self.queue.delivered(row["id"])
                 log_event("rsi_notified", job_id=row["id"], result=row["result"])

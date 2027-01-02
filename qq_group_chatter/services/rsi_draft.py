@@ -159,20 +159,41 @@ class ProjectPlan:
     name: str
     description: str
     acceptance: tuple[str, ...]
+    case: str = ""
 
     @classmethod
     def parse(cls, value):
-        if not isinstance(value, dict) or set(value) != {"name", "description", "acceptance"}:
+        if not isinstance(value, dict) or set(value) - {"case"} != {"name", "description", "acceptance"}:
             return None
+        if "case" in value and not plain(value["case"]):
+            return None
+        if "case" in value:
+            try:
+                evidence = json.loads(value["case"])
+                if (not isinstance(evidence, dict) or not {"round", "kind", "receipt", "revision", "model_calls"} <= evidence.keys()
+                        or not isinstance(evidence["round"], str)
+                        or not re.fullmatch("[a-f0-9]{32}", evidence["round"])
+                        or not re.fullmatch("[a-f0-9]{12}", str(evidence["receipt"]))):
+                    return None
+            except ValueError:
+                return None
         checks = value["acceptance"]
         if (not plain(value["name"]) or not plain(value["description"])
                 or type(checks) is not list or not checks or not all(map(plain, checks))
                 or len(json.dumps(value, ensure_ascii=False)) > 2400):
             return None
-        return cls(value["name"], value["description"], tuple(checks))
+        return cls(value["name"], value["description"], tuple(checks), value.get("case", ""))
 
     def spec(self):
-        return dict(name=self.name, description=self.description, acceptance=list(self.acceptance))
+        spec = dict(name=self.name, description=self.description, acceptance=list(self.acceptance))
+        if self.case:
+            spec["case"] = self.case
+        return spec
 
     def preview(self):
-        return f"{self.name}\n{self.description}\n验收要求\n" + "\n".join("• " + s for s in self.acceptance)
+        evidence = ""
+        if self.case:
+            meta = json.loads(self.case)
+            evidence = (f"问题回复 · {meta['round'][:12]} · {meta['kind']} · 回执 {meta['receipt']}\n"
+                        f"当时版本 · {meta['revision'] or '未知'} · 聊天模型调用 {meta['model_calls']} 次\n")
+        return evidence + f"{self.name}\n{self.description}\n验收要求\n" + "\n".join("• " + s for s in self.acceptance)

@@ -46,6 +46,9 @@ class Mailbox:
                     app=app_revision, previous=catalog)
         if plan.target == "project":
             body.update(kind="project", previous={})
+            if plan.feature.case:
+                import hashlib
+                body["group_hash"] = hashlib.sha256(str(plan.group).encode()).hexdigest()[:12]
         with self.tx() as db:
             return db.execute("INSERT OR IGNORE INTO jobs VALUES (?,?,?,?,?,'queued',NULL,0,NULL,0)",
                 (body["id"], admin, plan.bot, plan.version, json.dumps(body))).rowcount == 1
