@@ -86,7 +86,8 @@ def encode(data):
     e = project(data)
     t = datetime.fromisoformat(e["ts"]).timestamp()
     bad = (e["event"] in {"error", "harness_failed", "search_notice_failed", "alert", "model_failed"}
-           or e.get("result") in {"error", "failed", "unknown", "send_unconfirmed", "skipped_expired", "reverted", "rolled_back", "rejected"}
+           or e.get("result") in {"error", "failed", "unknown", "send_unconfirmed", "generation_failed", "interrupted", "tool_error",
+                                   "operation_unconfirmed", "sent_with_tool_error", "skipped_expired", "reverted", "rolled_back", "rejected"}
            or bool(e.get("error_type")))
     return (t, e["event"], e.get("round_id"), e.get("trace_id"), e.get("task_id"),
             e.get("job_id"), int(bad), json.dumps(e, separators=(",", ":")))

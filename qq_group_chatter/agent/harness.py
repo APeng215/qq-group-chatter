@@ -205,6 +205,8 @@ class Harness:
                 except Exception as exc:
                     log_event("harness_failed", stage=stage, error_type=bridge.error or type(exc).__name__,
                               calls=bridge.models, executions=bridge.executions)
+                    if context.scheduled_task_id:
+                        raise
                     if bridge.sticker:
                         return ChatReplyDecision(bridge.sticker.caption, bridge.sticker)
                     return ChatReplyDecision("这次没能确认结果，先别当成办好了。")

@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from qq_group_chatter.agent.chat_agent import chat_system_prompt, RSI_RULES, SCHEDULED_RULES
+from qq_group_chatter.agent.chat_agent import chat_system_prompt, RSI_RULES
 from qq_group_chatter.agent.harness_bridge import TurnBridge
 from qq_group_chatter.agent.image_browser import ImageBrowser
 from qq_group_chatter.app import create_default_application, NoopMem0Client
@@ -44,7 +44,7 @@ async def test_scoped_tools_preserve_group_and_private_capabilities(make_turn):
     assert "不能证明已执行" in private.system and "不能证明已执行" in group.system
     for bridge, targets in ((group, {"sender", "bot", "member", "group"}), (private, {"sender", "bot"})):
         assert set(bridge.allowed["view_avatar"].parameters["properties"]["target"]["enum"]) == targets
-        assert RSI_RULES not in bridge.system and SCHEDULED_RULES not in bridge.system
+        assert RSI_RULES not in bridge.system and "系统定时触发" not in bridge.system
     assert "unavailable" in await private.execute("weishu_summon", {})
     assert (await private.registry.call("weishu_summon", {}, context=private.context))["error"] == "group_only"
 
@@ -52,7 +52,7 @@ async def test_scoped_tools_preserve_group_and_private_capabilities(make_turn):
 @pytest.mark.parametrize("private", [True, False])
 def test_optional_rules_follow_capabilities(make_turn, private):
     turn = make_turn(private, scheduled_task_id="demo")
-    assert SCHEDULED_RULES in turn.system and RSI_RULES not in turn.system
+    assert turn.system == chat_system_prompt(replace(turn.context, scheduled_task_id=None), {})
     assert RSI_RULES in chat_system_prompt(replace(turn.context, scheduled_task_id=None), {"submit_change"})
     assert RSI_RULES not in chat_system_prompt(turn.context, {"submit_change"})
     assert RSI_RULES not in chat_system_prompt(turn.context, {"rsi_run"})

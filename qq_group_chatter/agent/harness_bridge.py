@@ -21,6 +21,7 @@ import uvicorn
 from qq_group_chatter.models import StickerReply, WebPicture
 from qq_group_chatter.prompt_loader import load_prompt
 from .search_notice import SearchNotice
+from qq_group_chatter.services.schedule_store import current_run
 from .tools import turn_data
 from qq_group_chatter.observability import case_context, LLM_LATENCY_SECONDS, log_event, observe_duration
 
@@ -126,6 +127,7 @@ class TurnBridge:
                 self.registry.tools.update(agent.tools.tools)
             self.materials = GroupMaterials(context, history, browser.web if browser else None)
             self.registry.register(self.materials.tool())
+        self.checkpoint = current_run.get() if context.scheduled_task_id else None
         self.context, self.prompt, self.transient = context, prompt, transient
         self.active_prompt = self.resume_prompt = prompt
         self.images, self.notice = images, SearchNotice(context, notice, rules)
@@ -180,6 +182,8 @@ class TurnBridge:
             fields["action"] = args["action"]
         if name == "web_search":
             await self.notice.before_search(self.allowed[name], args)
+        if self.checkpoint:
+            self.checkpoint("tool")
         start = time.monotonic()
         log_event("tool_started", **fields)
         try:
@@ -195,6 +199,8 @@ class TurnBridge:
             log_event("tool_finished", **fields, duration_ms=(time.monotonic()-start)*1000,
                       result="error", error_type=type(exc).__name__)
             raise
+        if self.checkpoint and isinstance(value, dict) and "error" in value:
+            self.checkpoint("tool_error")
         if isinstance(value, StickerReply):
             if self.sticker:
                 value = StickerReply(value.caption or self.sticker.caption, value.fallback,

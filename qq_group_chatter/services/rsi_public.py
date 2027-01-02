@@ -1,6 +1,9 @@
 """Approved regular-file Git blobs per path. See docs/source-browser.md."""
 
 PUBLIC = {
+    "qq_group_chatter/services/schedule_store.py": [
+        "75e58bd12f3dd93435a85f20f4d4c4d611e805c0",
+    ],
     "qq_group_chatter/services/hybrid_search.py": [
         "7adff0636004a646f27c738d36a6aa71f4725bb3",
         "693b6db822fc8a5ff9775999411c728be42526e1"
@@ -114,6 +117,7 @@ PUBLIC = {
         "235b7395c0852ba9084c7d701c180678105fe4ca"
     ],
     "qq_group_chatter/agent/chat_agent.py": [
+        "9c235b9e0c9ff6ec881d670a125f13488191fae3",
         "8c32ba963b6a5b25acc76d466de559bf84de0694",
         "077ba134ffad093c58d2152eec731edd7344a803",
         "1a88f42cce9ce6074e9a28ef746dacd2f3809c7c",
@@ -178,6 +182,7 @@ PUBLIC = {
         "fd4decae4314a368b9b4814f4e62766f3c50d238"
     ],
     "qq_group_chatter/agent/harness.py": [
+        "ef7b1f3591592f43f8a46cb51ff3c8d506cb0bd0",
         "86a2d19cd06006b836aeb9c51186fd3a4cf1f383",
         "b399ad3a6ca9ce5ec3efa357a56438bd3a7cdb07",
         "eeeca8a38da17d557fb96c9c0f3d7c2e8178b445",
@@ -196,6 +201,7 @@ PUBLIC = {
         "fec9f475a8b079566ede16c94df4894356dcb9a9"
     ],
     "qq_group_chatter/agent/harness_bridge.py": [
+        "8ce474186c97d7c9c032770a5f4dd6d41511abd0",
         "4c8a6cd7beddc1d725cec8422b5c2b282dc93990",
         "8a259f3168795d208f9ffb276fedbe519c0144af",
         "2fba5fce05fa01a8f046730e65c9e8ea8d7e739f",
@@ -605,6 +611,7 @@ PUBLIC = {
         "8888a92b795b9e59a6ac03a032070dd0f7fedbee"
     ],
     "qq_group_chatter/services/scheduled_tasks.py": [
+        "2f30f0060eb2e6972e782309fc8c50320a6b1c8a",
         "80d5d025770daf7763e612436b60665b0790bbe5",
         "7adbd2684f1bc89b1d55bc5edefca4c80bccd2aa",
         "4ba9819722c9ee57f024d66beb41aeb0fc728850",
@@ -655,6 +662,7 @@ PUBLIC = {
         "e2af43702f3882357ba8fbd80b4813b3d410a1de"
     ],
     "qq_group_chatter/telemetry.py": [
+        "929b8e853c6f93e456b2a8a0202192323946e204",
         "d95890b9bfbf4efee632c416823b204a22aad2dd",
         "32df2cd453e1bb6e7e9bebfbb0c8d2ac898eb4d0"
     ],

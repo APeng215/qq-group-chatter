@@ -42,7 +42,6 @@ CHAT_AGENT_SYSTEM_PROMPT = "\n".join(
 GROUP_RULES = load_prompt("group_rules.txt")
 PRIVATE_RULES = load_prompt("private_rules.txt")
 RSI_RULES = load_prompt("rsi_rules.txt")
-SCHEDULED_RULES = load_prompt("scheduled_rules.txt")
 
 
 def chat_system_prompt(context: ConversationContext, tools) -> str:
@@ -51,8 +50,6 @@ def chat_system_prompt(context: ConversationContext, tools) -> str:
              GROUP_RULES if context.conversation_type == "group" else PRIVATE_RULES]
     if "submit_change" in tools and not context.scheduled_task_id:
         parts.append(RSI_RULES)
-    if context.scheduled_task_id:
-        parts.append(SCHEDULED_RULES)
     return "\n".join(parts)
 
 

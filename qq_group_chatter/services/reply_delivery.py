@@ -24,7 +24,7 @@ def _message_id(result):
     return (str(value).strip() or None) if value is not None else None
 
 
-async def send_parts(reply, orchestrator, send):
+async def send_parts(reply, orchestrator, send, *, on_media_error=None):
     paragraphs = [part.strip() for part in re.split(r"\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*", reply.content) if part.strip()]
     # Only persist each part after its own send succeeds.
     send_result = None
@@ -59,6 +59,8 @@ async def send_parts(reply, orchestrator, send):
                         image.data["sub_type"] = 1
                     send_result = await send(image)
                 except Exception as exc:
+                    if on_media_error:
+                        on_media_error()
                     failed_photos += int(photo)
                     record_error("image_send" if photo else "sticker_send", exc)
                     continue

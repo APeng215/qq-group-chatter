@@ -118,7 +118,7 @@ async def test_legacy_modes_both_call_chat_and_reserve_before_work(env):
         key = (await create(env, at=(env.time + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M"), text="查天气"))["id"]
         jobs = env.tasks.read()
         jobs[key]["mode"] = mode
-        env.tasks.write(jobs)
+        env.tasks.store.save(key, jobs[key])
         env.time += timedelta(minutes=1)
         async def respond(**kw):
             assert key not in env.make().read()
@@ -335,12 +335,13 @@ async def test_snapshot_distinguishes_unavailable_empty_and_recent_delivery(env)
     env.time += timedelta(minutes=1)
     await tasks.deliver(key, tasks.read()[key])
     state = tasks.snapshot(replace(env.group, user_id="9"))
-    assert state["recent_since_start"][0]["status"] == "sent"
+    assert state["recent"][0]["status"] == "sent"
     assert state["next_at"] is None
-    assert not tasks.snapshot(env.private)["recent_since_start"]
-    assert not env.make().snapshot(env.group)["recent_since_start"]
-    tasks.path.write_text("{", encoding="utf8")
-    assert tasks.snapshot(env.group) == {"status": "unavailable"}
+    assert not tasks.snapshot(env.private)["recent"]
+    assert env.make().snapshot(env.group)["recent"] == state["recent"]
+    bad = mod.ScheduledTasks(orchestrator=None, path=tasks.path.with_name("bad.json"))
+    bad.path.write_text("{", encoding="utf8")
+    assert bad.snapshot(env.group) == {"status": "unavailable"}
 
 
 async def test_snapshot_failed_send_never_claims_success(env):
@@ -348,7 +349,7 @@ async def test_snapshot_failed_send_never_claims_success(env):
     env.time += timedelta(minutes=1)
     env.bot.call_api.side_effect = TimeoutError
     await env.tasks.deliver(key, env.tasks.read()[key])
-    assert env.tasks.snapshot(env.group)["recent_since_start"][0]["status"] == "send_unconfirmed"
+    assert env.tasks.snapshot(env.group)["recent"][0]["status"] == "send_unconfirmed"
 
 
 async def test_delivery_events_link_to_creation_without_body(env, caplog):
@@ -421,7 +422,7 @@ async def test_condition_not_met_does_not_ping(env):
     env.time += timedelta(minutes=1)
     await env.tasks.deliver(key, env.tasks.read()[key])
     env.bot.call_api.assert_not_awaited()
-    assert env.tasks.snapshot(env.group)["recent_since_start"][0]["status"] == "skipped_condition"
+    assert env.tasks.snapshot(env.group)["recent"][0]["status"] == "skipped_condition"
 
 
 async def test_scheduled_media_uses_same_delivery_and_avoids_fake_ingestion(env):
@@ -470,8 +471,164 @@ async def test_automatic_state_excludes_instructions_but_list_can_identify_tasks
     env.time += timedelta(minutes=1)
     await env.tasks.deliver(key, env.tasks.read()[key])
     state = env.tasks.snapshot(env.group)
-    assert state["pending"][0]["id"] == state["recent_since_start"][0]["id"] == key
+    assert state["pending"][0]["id"] == state["recent"][0]["id"] == key
     assert text not in str(state)
     details = await env.tasks.configure(action="list", context=env.group)
-    assert details["tasks"][0]["text"] == details["recent_since_start"][0]["text"] == text
+    assert details["tasks"][0]["text"] == details["recent"][0]["text"] == text
     assert text not in str(await env.tasks.configure(action="list", context=env.private))
+
+
+async def test_migration_once_and_paged_scoped_history(env):
+    import json
+    legacy = {"a"*12: dict(scope=["3", "1", "2"], text="旧版", repeat="once", mode="prompt",
+                             mention_me=False, at=(env.time+timedelta(minutes=1)).isoformat())}
+    env.tasks.path.write_text(json.dumps(legacy))
+    assert env.tasks.read() == legacy
+    env.time += timedelta(minutes=1)
+    await env.tasks.deliver("a"*12, legacy["a"*12])
+    assert env.make().read() == {} and json.loads(env.tasks.path.read_text()) == legacy
+    for i in range(21):
+        env.group = replace(env.group, timestamp=env.time.timestamp())
+        key = (await create(env, delay_minutes=1, text=str(i)))["id"]
+        env.time += timedelta(minutes=1)
+        await env.tasks.deliver(key, env.tasks.read()[key])
+    tasks = env.make()
+    page = await tasks.configure(context=env.group, action="history")
+    older = await tasks.configure(context=env.group, action="history", before=page["next_before"])
+    assert len(page["history"]) == 20 and [r["text"] for r in older["history"]] == ["0", "旧版"]
+    assert not (await tasks.configure(context=env.private, action="history", id=key))["history"]
+
+
+@pytest.mark.parametrize("phase,status", [("generating","interrupted"), ("tool","operation_unconfirmed"),
+                                          ("sending","send_unconfirmed"), ("cancelled","cancelled")])
+async def test_process_loss_recovery(env, phase, status):
+    key = (await create(env, delay_minutes=1))["id"]
+    job = env.tasks.read()[key]
+    env.time += timedelta(minutes=1)
+    assert env.tasks.reserve(key, job, env.time, env.time)
+    env.tasks.store.phase(key, phase)
+    env.tasks.store.close()
+    new = env.make()
+    await new.start()
+    try:
+        item = new.snapshot(env.group)["recent"][0]
+        assert item["status"] == status
+        assert (key in new.read()) == ("retry_at" in item) == (phase == "generating")
+        if phase == "generating":
+            await new.deliver(key, job)
+            env.bot.call_api.assert_not_awaited()
+            env.time += timedelta(seconds=5)
+            await new.deliver(key, job)
+            env.bot.call_api.assert_awaited_once()
+            assert new.snapshot(env.group)["recent"][0]["attempt"] == 2
+        assert not new.read()
+    finally:
+        await new.stop()
+
+
+async def test_cancel_queued_during_generation_before_send(env):
+    key = (await create(env, delay_minutes=1, repeat="daily"))["id"]
+    env.time += timedelta(minutes=1)
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def respond(**kw):
+        started.set()
+        await finish.wait()
+        return pending_reply(kw["context"], "不会发出")
+
+    async def human_turn():
+        async with mod.reply_lock(env.group.bot_user_id, env.group.conversation_id):
+            assert (await env.tasks.configure(context=env.group, action="list"))["running"][0]["id"] == key
+            assert (await env.tasks.configure(context=env.group, action="cancel", id=key))["cancelled"]
+
+    env.chat.handle_message.side_effect = respond
+    delivery = asyncio.create_task(env.tasks.deliver(key, env.tasks.read()[key]))
+    await started.wait()
+    human = asyncio.create_task(human_turn())
+    await asyncio.sleep(0)
+    finish.set()
+    await asyncio.gather(delivery, human)
+    env.bot.call_api.assert_not_awaited()
+    assert not env.tasks.read()
+    assert env.tasks.snapshot(env.group)["recent"][0]["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("mode,expected", [("skip","skipped_condition"), ("fail","generation_failed"),
+                                          ("write","operation_unconfirmed"), ("error","sent_with_tool_error")])
+async def test_scheduler_real_harness_faults(env, chat_harness, mode, expected):
+    import json
+    from qq_group_chatter.agent.chat_agent import ChatAgent
+    from qq_group_chatter.models import LongTermMemoryBundle
+    from qq_group_chatter.orchestrator import ChatOrchestrator
+    memory, archive = AsyncMock(), AsyncMock()
+    memory.search.return_value = LongTermMemoryBundle([], [])
+    archive.search.return_value = []
+    env.tasks.orchestrator = ChatOrchestrator(short_term_memory=chat_harness.history,
+        long_term_memory=memory, conversation_archive=archive,
+        chat_agent=ChatAgent(env.llm, tools=env.tools, harness=chat_harness))
+    key = (await create(env, delay_minutes=1, text="有更新才提醒", mention_me=True))["id"]
+    env.time += timedelta(minutes=1)
+    tool = "custom__write" if mode == "write" else "web_search"
+    if mode == "error":
+        env.tools.tools[tool].execute.return_value = {"error":"test"}
+    call = {"type":"function","id":"a","function":{"name":"mcp__qq__"+tool,
+            "arguments":json.dumps({"notice":"我去查查新公告","query":"公告"} if tool=="web_search" else {})}}
+    replies = [] if mode == "fail" else [ToolModelResponse("", [call], "", "tool_calls", None)]
+    replies.append(ToolModelResponse("暂时没查到" if mode=="error" else "[SKIP_DELIVERY]", [], "", "stop", None)
+                   if mode in ("error","skip") else RuntimeError("fake"))
+    env.llm.ainvoke_messages.side_effect = replies
+    await env.tasks.deliver(key, env.tasks.read()[key])
+    assert env.tasks.snapshot(env.group)["recent"][0]["status"] == expected
+    assert env.bot.call_api.await_count == int(mode == "error")
+    assert bool(env.tasks.read()) == (mode == "fail")
+    if mode != "fail":
+        env.tools.tools[tool].execute.assert_awaited_once()
+
+
+async def test_scheduler_wakes_on_insert_and_retries_without_polling(env):
+    tasks = env.tasks
+    await tasks.start()
+    try:
+        await asyncio.sleep(0)
+        key = (await create(env, delay_minutes=1))["id"]
+        env.time += timedelta(minutes=1)
+        env.chat.handle_message.side_effect = TimeoutError
+        async with asyncio.timeout(2):
+            while not tasks.snapshot(env.group)["recent"]:
+                await asyncio.sleep(.01)
+        record = tasks.snapshot(env.group)["recent"][0]
+        assert record["status"] == "generation_failed"
+        assert datetime.fromisoformat(record["retry_at"]) == env.time + timedelta(seconds=5)
+        assert tasks.store.next_wake(env.time) == datetime.fromisoformat(record["retry_at"])
+        assert not tasks.store.ready(env.time)
+        assert (await tasks.configure(action="cancel", context=env.group, id=key))["cancelled"]
+        assert not tasks.read()
+    finally:
+        await tasks.stop()
+
+
+async def test_repeat_failed_generation_does_not_retry_into_next_period(env):
+    key = (await create(env, cron="* * * * *"))["id"]
+    env.time += timedelta(minutes=1, seconds=58)
+    env.chat.handle_message.side_effect = TimeoutError
+    await env.tasks.deliver(key, env.tasks.read()[key])
+    assert "retry_at" not in env.tasks.snapshot(env.group)["recent"][0]
+    assert datetime.fromisoformat(env.tasks.read()[key]["at"]) == env.time + timedelta(seconds=2)
+
+
+@pytest.mark.parametrize("media", [True, False])
+async def test_missing_receipt_or_failed_picture_never_marked_sent(env, media):
+    from qq_group_chatter.models import StickerReply, WebPicture
+    key = (await create(env, delay_minutes=1))["id"]
+    env.time += timedelta(minutes=1)
+    if media:
+        async def respond(**kw):
+            return replace(pending_reply(kw["context"], ""),
+                           sticker=StickerReply("", "失败", (WebPicture(b"test"),)))
+        env.chat.handle_message.side_effect = respond
+        env.bot.call_api.side_effect = [TimeoutError, {"message_id": 2}]
+    else:
+        env.bot.call_api.return_value = {}
+    await env.tasks.deliver(key, env.tasks.read()[key])
+    assert env.tasks.snapshot(env.group)["recent"][0]["status"] == "send_unconfirmed"
+    assert not env.tasks.read()
