@@ -38,6 +38,7 @@ PUBLIC = {
         "6888adf5c0e6647eb368c6407d97bda297477ae2"
     ],
     "docs/rsi.md": [
+        "2c27993e7953823cf05432d424f8ada21aeb7612",
         "03baa4e39d28c6da116fa32d9b0b392f7bea3622",
         "0cb364b7159b6d2afe0c40e595b31ee4c9f2febb",
         "788ec2f5db4552e6b41ee5519228fa1720faa318",
@@ -113,6 +114,7 @@ PUBLIC = {
         "235b7395c0852ba9084c7d701c180678105fe4ca"
     ],
     "qq_group_chatter/agent/chat_agent.py": [
+        "8c32ba963b6a5b25acc76d466de559bf84de0694",
         "077ba134ffad093c58d2152eec731edd7344a803",
         "1a88f42cce9ce6074e9a28ef746dacd2f3809c7c",
         "0124d3062f4fcc61569e19e884fb74a4d477458f",
@@ -245,6 +247,7 @@ PUBLIC = {
         "7ce26d3a4421ff282949b31804a813f3a94921e7"
     ],
     "qq_group_chatter/app.py": [
+        "04c06297c06e869cfa5ffc16591148db0bca971a",
         "de167dc1e74258d7304e2bae1a5cbfe71a0fbfb1",
         "7e23c729753e54b9ea08c1d67e4a0f6629af0ea8",
         "fc0eebe736563956024ed3489a46434a188682ac",
@@ -415,6 +418,7 @@ PUBLIC = {
         "0ddc691bd73e1cc05113995978a45b1bf4869603"
     ],
     "qq_group_chatter/plugins/chat.py": [
+        "25f1d582b9082f8636bf31ae1c4486e58d32a508",
         "e2d5b7ad0ce4604d3babe703373b7db7b4da0821",
         "b7aa43cd2723de90ee9e08ae42c298937f22accc",
         "fee5fffd77acc81e2e9220b5d8432c40e8606582",
@@ -552,12 +556,14 @@ PUBLIC = {
         "f134e867592807ba7ab9966e34b27347ae93d28a"
     ],
     "qq_group_chatter/services/mac_delivery.py": [
+        "123b803fcb306c77d99eb8b7f58bdf1abd2d656f",
         "13dd33a2ec9cd77874905ee2fd9b54fa5aea65e1",
         "26ebdfe8fd5e69eeee6ca026a12d3fdfd8b2a661",
         "4c2217f980930fd1a660d25e1f264b6cb211e2a7",
         "528953fd5e7b66c96feef0b8f527f3abf08038e2"
     ],
     "qq_group_chatter/services/mac_queue.py": [
+        "189de89c3ff3bbbeb641e10ffa63a56cc3cb8008",
         "d1d0373c47f5ff08a06ef33c2c51c05251204d67",
         "2281b463b71ab3a57f6c6ef2446f6abf24173132",
         "745648958bef294bb4bd531d9ef65bf3bca3ff59",
@@ -567,6 +573,7 @@ PUBLIC = {
         "d81162a01e6778966ce326ebbe3b311bdff6ba38"
     ],
     "qq_group_chatter/services/rsi.py": [
+        "f50838035f54983f2384abca90149b6be331f023",
         "2b34c061cf9cdddea9908a202769db3d84525954",
         "694218c802fe84c9c0262629a03219ff1c51b967",
         "abec6980c709c5a47f7b0b019a9468a4badfe8cc",

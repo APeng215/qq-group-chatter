@@ -17,17 +17,12 @@ import threading
 import time
 from pathlib import Path
 
-from .rsi_draft import AUTHOR_PROMPT, Feature, checked_source
-from .rsi_publish import BRANCH, Sandbox, VerificationError
-
 ROOT = Path.home() / "Library/Application Support/ShennaiRSI"
 CLI = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
 ORIGIN = "git@github.com:APeng215/qq-group-chatter.git"
 RPC = (r'cd /d D:\qq-group-chatter && '
        r'C:\Users\Administrator\AppData\Local\Programs\Python\Python312\python.exe '
        r'-I -X utf8 qq_group_chatter\services\mac_queue.py')
-SCHEMA = {"type": "object", "properties": {"source": {"type": "string"}},
-          "required": ["source"], "additionalProperties": False}
 
 
 def exchange(request, *, deploy=False):
@@ -37,12 +32,6 @@ def exchange(request, *, deploy=False):
     response = subprocess.run(args, input=json.dumps(request).encode(), capture_output=True,
                               timeout=300 if deploy else 30, check=True)
     return json.loads(response.stdout)
-
-
-def author(spec, previous, repair):
-    prompt = (AUTHOR_PROMPT + "运行环境为 Monty 纯 Python 子集。仅生成实现，不调用任何工具。\n"
-                  + json.dumps(dict(approved=spec, previous=previous, diagnostic=repair), ensure_ascii=False))
-    return codex(prompt, SCHEMA)
 
 
 class _IPv4Connect(socketserver.StreamRequestHandler):
@@ -141,10 +130,6 @@ class Releases:
     def __init__(self, remote=ORIGIN):
         self.remote = remote
 
-    def publish(self, parent, catalog, job_id, stage):
-        body = json.dumps(catalog, ensure_ascii=False, indent=2, sort_keys=True).encode()
-        return self.push(parent, body, job_id, stage, BRANCH, "tools.json")
-
     def push(self, parent, body, job_id, stage, branch, filename):
         # A receipt in the commit identifies an already successful push after
         # a lost SSH acknowledgement. Only a direct child of parent is accepted.
@@ -179,9 +164,8 @@ class Releases:
 
 
 class Worker:
-    def __init__(self, baseline, sandbox, git, rpc=exchange, generate=author):
-        self.baseline, self.sandbox, self.git = baseline, sandbox, git
-        self.rpc, self.generate = rpc, generate
+    def __init__(self, baseline, git, rpc=exchange):
+        self.baseline, self.git, self.rpc = baseline, git, rpc
 
     async def step(self):
         job = await asyncio.to_thread(self.rpc, {"op": "claim"})
@@ -195,41 +179,8 @@ class Worker:
             return True
 
         try:
-            state = job["state"]
-            if job.get("kind") == "project":
-                from .mac_project import execute
-                return await execute(self, job, update)
-            old = job["previous"]
-            if state == "queued" and job["app"] != self.baseline:
-                return await update("changed")
-            if state == "undo":
-                rev = await asyncio.to_thread(self.git.publish, job["revision"], old, job["id"], "undo")
-                return await update("sent", revision=rev)
-            feature = Feature.parse(job["spec"])
-            if not feature:
-                return await update("failed")
-            if state == "queued":
-                repair = {}
-                for _ in range(3):
-                    result = await asyncio.to_thread(self.generate, feature.spec(),
-                        old.get(feature.name, {}).get("source"), repair)
-                    try:
-                        source = checked_source(result)
-                        await self.sandbox.check(dict(feature=feature.spec(), source=source))
-                        break
-                    except (ValueError, SyntaxError, OverflowError, RecursionError, VerificationError) as exc:
-                        repair = dict(previous=str(result.get("source", ""))[:64000],
-                                      failure=str(exc)[:320] if isinstance(exc, VerificationError) else type(exc).__name__)
-                else:
-                    return await update("failed")
-                return await update("prepare", source=source)
-            if state != "prepared":
-                raise ValueError("unknown job state")
-            candidate = {**old, feature.name: dict(feature=feature.spec(), source=checked_source({"source": job["source"]}))}
-            for item in candidate.values():
-                await self.sandbox.check(item)
-            rev = await asyncio.to_thread(self.git.publish, job["baseline"], candidate, job["id"], "publish")
-            return await update("sent", revision=rev)
+            from .mac_project import execute
+            return await execute(self, job, update)
         except Conflict:
             return await update("conflict")
         except Exception:
@@ -239,7 +190,7 @@ class Worker:
 
 async def main():
     root = Path(__file__).resolve().parents[2]
-    worker = Worker((root / "REVISION").read_text().strip(), Sandbox("/opt/homebrew/bin/node"), Releases())
+    worker = Worker((root / "REVISION").read_text().strip(), Releases())
     worker.revision_path = root / "REVISION"
     for _ in range(4):
         if not await worker.step():

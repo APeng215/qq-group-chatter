@@ -13,7 +13,6 @@ from nonebot.adapters.onebot.v11.event import Reply
 from qq_group_chatter.agent.tools import ToolRegistry
 from qq_group_chatter.models import build_group_conversation_context, build_private_conversation_context
 from qq_group_chatter.plugins import chat
-from qq_group_chatter.services.mac_delivery import Delivery
 from test_rsi_publish import FEATURE, NOTE, live, reply
 from test_rsi_project import SPEC
 
@@ -21,7 +20,6 @@ from test_rsi_project import SPEC
 @pytest.fixture
 def setup(live, monkeypatch):
     monkeypatch.setattr(chat, "_route_message", AsyncMock())
-    live.delivery = Delivery(live, live.publisher.path.parent)
     live.model.ainvoke.return_value = '{"confirm":true}'
     registry = ToolRegistry()
     for tool in live.tools():
@@ -33,10 +31,8 @@ def setup(live, monkeypatch):
 
 async def submit(setup, **kw):
     registry, ctx = setup
-    args = {"feature": FEATURE, "presentation": NOTE, **kw}
-    if "project" in kw:
-        del args["feature"]
-    return await registry.call("rsi_project" if "project" in kw else "rsi_propose", args, context=ctx)
+    args = {"change": FEATURE, "presentation": NOTE, **kw}
+    return await registry.call("submit_change", args, context=ctx)
 
 
 async def group(live, text="好，按这版做吧", *, uid=101, gid=123, mid=78, author=201,
@@ -61,7 +57,7 @@ def jobs(live):
 async def test_two_views_same_authorization(live, setup, project):
     spec = SPEC if project else FEATURE
     note = dict(NOTE, brief="时间换算") if project else NOTE
-    await submit(setup, **({"project": SPEC, "presentation": note} if project else {}))
+    await submit(setup, change=spec, presentation=note)
     bot = live.provider("201")
     private, public = bot.call_api.await_args_list
     assert private.args[0] == "send_private_msg" and private.kwargs["user_id"] == 101
@@ -158,7 +154,6 @@ async def test_harness_group_request_to_confirmation(live, tmp_path, monkeypatch
     from qq_group_chatter.services.short_term_memory import ShortTermMemoryService
 
     monkeypatch.setattr(chat, "CHAT_KEYWORD_TRIGGER_ENABLED", True)
-    live.delivery = Delivery(live, live.publisher.path.parent)
     live.model.ainvoke.return_value = '{"confirm":true}'
     registry = ToolRegistry()
     for tool in live.tools():
@@ -170,8 +165,8 @@ async def test_harness_group_request_to_confirmation(live, tmp_path, monkeypatch
         calls = []
         if len(requests) == 1:
             calls.append(dict(id="call_1", type="function", function=dict(
-                name="mcp__qq__rsi_propose",
-                arguments=json.dumps(dict(feature=FEATURE, presentation=NOTE)))))
+                name="mcp__qq__submit_change",
+                arguments=json.dumps(dict(change=FEATURE, presentation=NOTE)))))
         return ToolModelResponse("" if calls else "还有想补充的吗？", calls, "reason",
                                  "tool_calls" if calls else "stop", None)
 
@@ -206,7 +201,6 @@ async def test_avatar_discussion_submits_then_enqueues_on_reference(live, tmp_pa
     from qq_group_chatter.services.short_term_memory import ShortTermMemoryService
 
     monkeypatch.setattr(chat, "CHAT_KEYWORD_TRIGGER_ENABLED", True)
-    live.delivery = Delivery(live, live.publisher.path.parent)
     registry = ToolRegistry()
     for tool in live.tools():
         registry.register(tool)
@@ -226,7 +220,7 @@ async def test_avatar_discussion_submits_then_enqueues_on_reference(live, tmp_pa
         if len(requests) == 2:
             assert "无需再等一句" in messages[0]["content"]
             return ToolModelResponse("", [dict(id="avatar", type="function", function=dict(
-                name="mcp__qq__rsi_project", arguments=json.dumps(dict(project=project, presentation=note))))],
+                name="mcp__qq__submit_change", arguments=json.dumps(dict(change=project, presentation=note))))],
                 None, "tool_calls", None)
         return ToolModelResponse("方案发好了，引用正式方案就能确认。", [], None, "stop", None)
 

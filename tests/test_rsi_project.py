@@ -7,7 +7,6 @@ import pytest
 from qq_group_chatter.agent.tools import ToolRegistry
 from qq_group_chatter.models import build_group_conversation_context
 from qq_group_chatter.services import mac_rollout
-from qq_group_chatter.services.mac_delivery import Delivery
 from qq_group_chatter.services.mac_project import SELECT, PATCH, REVIEW, Reject, apply, git, worktree
 from qq_group_chatter.services.mac_worker import Worker, Releases
 from test_rsi_publish import live, reply, NOTE
@@ -32,14 +31,13 @@ def repo_at(tmp):
 
 
 async def enqueue(live, repo):
-    live.delivery = Delivery(live, live.publisher.path.parent)
     live.delivery.revision = git(repo, "rev-parse", "HEAD")
     registry = ToolRegistry()
     for tool in live.tools():
         registry.register(tool)
     ctx = build_group_conversation_context(group_id=123, bot_user_id=201, user_id=303,
           message_id=1, timestamp=1, nickname="member")
-    result = await registry.call("rsi_project", {"project": SPEC, "presentation": dict(NOTE, brief="帮大家把秒数换算成分钟")}, context=ctx)
+    result = await registry.call("submit_change", {"change": SPEC, "presentation": dict(NOTE, brief="帮大家把秒数换算成分钟")}, context=ctx)
     assert "私聊送达" in result["result"]
     preview = live.provider("201").call_api.await_args_list[0].kwargs["message"]
     assert "公开推送" in preview and SPEC["acceptance"][0] in preview
@@ -68,17 +66,20 @@ async def test_project_from_proposal_to_private_receipt(live, tmp_path, monkeypa
         assert schema == PATCH
         if not calls:
             return {"edits": [dict(path=MODULE, before="", after="minutes = 0\n"),
-                              dict(path=TEST, before="", after="def test_duration(): assert True\n")]}
+                              dict(path=TEST, before="", after="from qq_group_chatter.duration import minutes\ndef test_duration(): assert minutes == 1\n")]}
         assert "wrong value" in prompt
         return {"edits": [dict(path=MODULE, before="minutes = 0", after="minutes = 1")]}
 
-    def verify(_, tree):
+    def verify(_, tree, *, require=None):
+        if not require:
+            return
+        assert require == [TEST]
         calls.append(tree)
         if "minutes = 0" in (tree / MODULE).read_text():
             raise Reject("wrong value")
 
-    remote = live.publisher.git.remote
-    worker = Worker(base, None, Releases(remote), queue.exchange)
+    remote = live.remote
+    worker = Worker(base, Releases(remote), queue.exchange)
     worker.repo, worker.ask, worker.verify = repo, ask, verify
     worker.deploy = lambda repo, job: status
     assert await worker.step()
@@ -101,7 +102,7 @@ async def test_project_from_proposal_to_private_receipt(live, tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("path", ["../escape.py", ".git/config", "qq_group_chatter/services/mac_worker.py",
-                                  "qq_group_chatter/services/rsi_live.py", ".env", "tests/conftest.py"])
+                                  "qq_group_chatter/services/rsi.py", ".env", "tests/conftest.py"])
 def test_path_boundary(tmp_path, path):
     with pytest.raises(Reject):
         apply(tmp_path, [dict(path=path, before="", after="x")])

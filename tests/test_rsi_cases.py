@@ -20,7 +20,6 @@ from qq_group_chatter.services.mac_delivery import Delivery
 from qq_group_chatter.services.mac_project import SELECT, REVIEW, git, check_regression, Reject
 from qq_group_chatter.services.mac_worker import Worker, Releases
 from qq_group_chatter.services.reply_delivery import receipt_fields
-from qq_group_chatter.services.rsi_cases import BadCases
 from qq_group_chatter.services.short_term_memory import ShortTermMemoryService
 from qq_group_chatter.telemetry import SCHEMA, encode
 from test_rsi_dual import group, jobs
@@ -28,7 +27,7 @@ from test_rsi_project import repo_at
 from test_rsi_publish import live, NOTE, reply
 
 RID = "f" * 32
-ARGS = dict(project=dict(name="修复计时", description="合成输入零分钟时只输出单位，应该显示数字零。",
+ARGS = dict(include_reply=True, change=dict(reproduction="合成计时零分钟时仅有单位", name="修复计时", description="合成输入零分钟时只输出单位，应该显示数字零。",
                          acceptance=["零显示为0分钟", "非零保持原样"]),
             presentation=dict(NOTE, brief="修好计时为零时少了数字的问题。"))
 
@@ -51,9 +50,9 @@ def seed(directory, kind="reply_part_sent"):
 
 
 def setup(live, tmp):
-    live.delivery = Delivery(live, live.publisher.path.parent)
+    live.delivery = Delivery(live, tmp / "deploy")
     registry = ToolRegistry()
-    for tool in BadCases(live, tmp, tmp / "trace.db").tools():
+    for tool in live.tools():
         registry.register(tool)
     return registry
 
@@ -85,7 +84,7 @@ async def conversation(live, registry, tmp, model):
     await group(live, "这版可以，就这么修吧")
     assert "已入队" in bot.send.await_args.args[-1]
     job, = jobs(live)
-    assert RID in job["spec"]["case"] and "PRIVATE" not in json.dumps(job)
+    assert RID in job["spec"]["evidence"] and "PRIVATE" not in json.dumps(job)
     return job
 
 
@@ -100,7 +99,7 @@ async def test_discuss_confirm_repair_and_report(live, tmp_path, monkeypatch, ou
     ctx = seed(tmp_path)
     registry = setup(live, tmp_path)
     live.model.ainvoke.return_value = '{"confirm":true}'
-    script = iter([("inspect_reply", {}), "需要保留零。", ("submit_fix", ARGS), "请引用正式方案。"])
+    script = iter([("inspect_reply", {}), "需要保留零。", ("submit_change", ARGS), "请引用正式方案。"])
 
     async def invoke(messages, **kw):
         item = next(script)
@@ -115,8 +114,8 @@ async def test_discuss_confirm_repair_and_report(live, tmp_path, monkeypatch, ou
                              SimpleNamespace(ainvoke_messages=invoke, model="deepseek-flash", trace_store=None))
     assert "已处理" in await reply(live)
     assert len(jobs(live)) == 1
-    assert not (await registry.call("fix_status", {}, context=replace(ctx, group_id="999")))["已确认"]
-    assert "等待" in str(await registry.call("fix_status", {}, context=ctx))
+    assert not (await registry.call("change_status", {}, context=replace(ctx, group_id="999")))["已确认"]
+    assert "等待" in str(await registry.call("change_status", {}, context=ctx))
 
     def ask(prompt, schema):
         if schema == SELECT:
@@ -133,7 +132,7 @@ async def test_discuss_confirm_repair_and_report(live, tmp_path, monkeypatch, ou
         checks.append((list(opts), "str(n)" in (tree / "qq_group_chatter/duration.py").read_text()))
 
     monkeypatch.setattr("qq_group_chatter.services.mac_project.test_suite", suite)
-    worker = Worker(job["app"], None, Releases(live.publisher.git.remote), live.delivery.queue.exchange)
+    worker = Worker(job["app"], Releases(live.remote), live.delivery.queue.exchange)
     worker.repo, worker.ask, worker.deploy = repo, ask, lambda r, j: outcome
     for _ in range(3):
         assert await worker.step()
@@ -143,16 +142,16 @@ async def test_discuss_confirm_repair_and_report(live, tmp_path, monkeypatch, ou
     await live.delivery.process()
     assert not live.delivery.queue.notice(101)
     assert "修复计时" in live.provider("201").call_api.await_args.kwargs["message"]
-    assert ("上线检查失败" if outcome == "reverted" else "通过测试") in str(await registry.call("fix_status", {}, context=ctx))
+    assert ("上线检查失败" if outcome == "reverted" else "通过测试") in str(await registry.call("change_status", {}, context=ctx))
 
 
 @pytest.mark.parametrize("kind", ["search_notice_sent", "image_sent", "sticker_sent", "reply_part_sent"])
 async def test_only_real_receipt_same_scope_and_no_private_trace(live, tmp_path, kind):
     ctx = seed(tmp_path, kind)
     registry = setup(live, tmp_path)
-    assert set(registry.tools) == {"inspect_reply", "submit_fix", "fix_status"}
+    assert set(registry.tools) == {"inspect_reply", "submit_change", "change_status"}
     no_quote = replace(ctx, reply_to_message_id=None, quoted_message=None)
-    assert "error" in await registry.call("submit_fix", ARGS, context=ctx)
+    assert "error" in await registry.call("submit_change", ARGS, context=ctx)
     data = await registry.call("inspect_reply", {}, context=ctx)
     assert data["kind"] == kind and data["tools"][0]["name"] == "clock"
     assert data["quote_in_retained_model_text"] and "PRIVATE" not in str(data)
@@ -161,7 +160,7 @@ async def test_only_real_receipt_same_scope_and_no_private_trace(live, tmp_path,
                   replace(ctx, scheduled_task_id="x"), replace(no_quote, user_id="999"),
                   replace(ctx, quoted_message=replace(ctx.quoted_message, user_id="999"))):
         assert "error" in await registry.call("inspect_reply", {}, context=other)
-        assert "error" in await registry.call("submit_fix", ARGS, context=other)
+        assert "error" in await registry.call("submit_change", ARGS, context=other)
     assert not jobs(live)
     live.provider("201").call_api.assert_not_awaited()
 
@@ -171,7 +170,7 @@ async def test_bad_case_revision_and_denial(live, tmp_path, monkeypatch):
     ctx = seed(tmp_path)
     registry = setup(live, tmp_path)
     await registry.call("inspect_reply", {}, context=ctx)
-    await registry.call("submit_fix", ARGS, context=ctx)
+    await registry.call("submit_change", ARGS, context=ctx)
     live.model.ainvoke.return_value = '{}'
     await group(live, "这还不对，先别做")
     await group(live, "那么之前的呢？")
@@ -180,7 +179,7 @@ async def test_bad_case_revision_and_denial(live, tmp_path, monkeypatch):
     await group(live, gid=999)
     await group(live, mid=-9)
     live.provider("201").call_api.side_effect = [{"message_id":80}, {"message_id":81}]
-    await registry.call("submit_fix", dict(ARGS, revise=1, project=dict(ARGS["project"], name="修复零值")),
+    await registry.call("submit_change", dict(ARGS, revise=1, change=dict(ARGS["change"], name="修复零值")),
                         context=replace(ctx, message_id="2"))
     await group(live)
     assert not jobs(live)
@@ -208,22 +207,20 @@ def test_transient_transport_retry_is_scoped(monkeypatch):
 
     monkeypatch.setattr(mac_worker.subprocess, "run", run)
     monkeypatch.setattr(mac_worker.time, "sleep", lambda _: None)
-    assert mac_worker.codex("test", mac_worker.SCHEMA) == {"source": "ok"}
+    assert mac_worker.codex("test", REVIEW) == {"source": "ok"}
     assert "HTTPS_PROXY" not in attempts[1]
     assert attempts[0]["HTTPS_PROXY"].startswith("http://127.0.0.1:")
 
 
 @pytest.mark.parametrize("owner,active", [("0", False), ("101", True)])
-def test_case_only_production_wiring(monkeypatch, tmp_path, owner, active):
-    import shutil
+def test_unified_production_wiring(monkeypatch, tmp_path, owner, active):
     from qq_group_chatter.app import create_default_application, NoopMem0Client
     monkeypatch.chdir(repo_at(tmp_path))
-    for key, value in dict(RSI_ENABLED="false", RSI_BAD_CASE_ENABLED="true", RSI_EXECUTOR="mac",
-                          RSI_NODE=shutil.which("node"), RSI_ADMIN_QQ=owner, STICKERS_ENABLED="false",
+    for key, value in dict(RSI_ENABLED="true", RSI_ADMIN_QQ=owner, STICKERS_ENABLED="false",
                           WEB_SEARCH_ENABLED="false", MEM0_DIR=str(tmp_path / "mem")).items():
         monkeypatch.setenv(key, value)
     app = create_default_application(chat_llm=AsyncMock(), planner_llm=AsyncMock(), mem0_client=NoopMem0Client())
     names = set(app.tools.tools)
-    assert ("submit_fix" in names) == active
+    assert ("submit_change" in names) == active
     assert not names.intersection({"rsi_project", "rsi_propose", "rsi_run"})
     assert hasattr(app.orchestrator, "live_rsi") == active

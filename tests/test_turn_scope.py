@@ -53,8 +53,8 @@ async def test_scoped_tools_preserve_group_and_private_capabilities(make_turn):
 def test_optional_rules_follow_capabilities(make_turn, private):
     turn = make_turn(private, scheduled_task_id="demo")
     assert SCHEDULED_RULES in turn.system and RSI_RULES not in turn.system
-    for tool in ("rsi_project", "rsi_propose"):
-        assert RSI_RULES in chat_system_prompt(turn.context, {tool})
+    assert RSI_RULES in chat_system_prompt(replace(turn.context, scheduled_task_id=None), {"submit_change"})
+    assert RSI_RULES not in chat_system_prompt(turn.context, {"submit_change"})
     assert RSI_RULES not in chat_system_prompt(turn.context, {"rsi_run"})
 
 

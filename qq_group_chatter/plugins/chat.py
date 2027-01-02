@@ -44,8 +44,7 @@ if on_message is not None:
         await _handle_message_event(bot, event, orchestrator)
 
 
-async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: ChatOrchestrator,
-                                *, rsi=None) -> None:
+async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: ChatOrchestrator) -> None:
     text = _message_text_from_event(event)
     if not should_record_message(event, text):
         return
@@ -53,21 +52,6 @@ async def _handle_message_event(bot: Bot, event: MessageEvent, orchestrator: Cha
     if (live and isinstance(event, (PrivateMessageEvent, GroupMessageEvent))
             and should_reply_to_message(event) and await live.handle_confirmation(bot, event, text)):
         return
-    # Only offline replay passes an RSI instance. Reuse normal wake-up checks.
-    if rsi is not None and rsi.active and should_reply_to_message(event):
-        if (event.self_id == int(bot.self_id)
-                and isinstance(event, (GroupMessageEvent, PrivateMessageEvent))
-                and all(segment.type in {"text", "reply", "at"} for segment in event.original_message)):
-            if isinstance(event, GroupMessageEvent) and event.message_type == "group":
-                answer = await rsi.request(event, text)
-                if answer:
-                    await bot.send(event, answer)
-                    return
-            elif (isinstance(event, PrivateMessageEvent) and event.message_type == "private"
-                  and not hasattr(event, "group_id") and event.user_id == rsi.admin_id
-                  and event.sub_type == "friend"):
-                if await rsi.private(bot, event, text):
-                    return
     context = _context_from_event(event)
     if context is None:
         return

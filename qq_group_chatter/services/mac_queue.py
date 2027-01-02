@@ -41,14 +41,11 @@ class Mailbox:
         finally:
             db.close()
 
-    def enqueue(self, plan, admin, catalog, app_revision):
-        body = dict(id=plan.digest(), spec=plan.feature.spec(), baseline=plan.baseline,
-                    app=app_revision, previous=catalog)
-        if plan.target == "project":
-            body.update(kind="project", previous={})
-            if plan.feature.case:
-                import hashlib
-                body["group_hash"] = hashlib.sha256(str(plan.group).encode()).hexdigest()[:12]
+    def enqueue(self, plan, admin):
+        import hashlib
+        body = dict(id=plan.digest(), spec=plan.change.spec(), baseline=plan.baseline,
+                    app=plan.baseline, kind="project",
+                    group_hash=hashlib.sha256(str(plan.group).encode()).hexdigest()[:12])
         with self.tx() as db:
             return db.execute("INSERT OR IGNORE INTO jobs VALUES (?,?,?,?,?,'queued',NULL,0,NULL,0)",
                 (body["id"], admin, plan.bot, plan.version, json.dumps(body))).rowcount == 1
@@ -64,10 +61,10 @@ class Mailbox:
             body = json.loads(row["body"])
             state = row["state"]
             if op == "claim":
-                if state not in ("queued", "prepared", "undo") or row["expires"] > now:
+                if body.get("kind") != "project" or state not in ("queued", "prepared") or row["expires"] > now:
                     return {}
                 lease = secrets.token_hex(16)
-                db.execute("UPDATE jobs SET lease=?,expires=? WHERE id=?", (lease, now + (3600 if body.get("kind") == "project" else 900), key))
+                db.execute("UPDATE jobs SET lease=?,expires=? WHERE id=?", (lease, now + 3600, key))
                 return dict(body, lease=lease, state=state)
             if (key != request.get("id") or not row["lease"] or row["lease"] != request.get("lease")
                     or row["expires"] <= now):
@@ -75,57 +72,25 @@ class Mailbox:
             if op == "release":
                 db.execute("UPDATE jobs SET lease=NULL,expires=0 WHERE id=?", (key,))
                 return {"ok": True}
-            if body.get("kind") == "project":
-                if op == "stage" and state == "queued" and re.fullmatch("[a-f0-9]{40}", request["revision"]):
-                    body.update(candidate=request["revision"])
-                    state = "prepared"
-                elif op == "published" and state == "prepared" and not body.get("published"):
-                    if not re.fullmatch("[a-f0-9]{40}", request["revision"]):
-                        raise ValueError("invalid publication")
-                    body["published"] = request["revision"]
-                elif op == "renew":
-                    db.execute("UPDATE jobs SET expires=? WHERE id=?", (now + 3600, key))
-                    return {"ok": True}
-                elif op in ("changed", "rejected", "conflict") or (
-                        state == "prepared" and op in ("deployed", "reverted")):
-                    db.execute("UPDATE jobs SET result=? WHERE id=?", (op, key))
-                    return {"ok": True}
-                else:
-                    raise ValueError("bad project transition")
-            elif op == "prepare" and state == "queued":
-                source = request["source"]
-                if not isinstance(source, str) or len(source) > 64000:
-                    raise ValueError("bad source")
-                body.update(source=source)
+            if op == "stage" and state == "queued" and re.fullmatch("[a-f0-9]{40}", request["revision"]):
+                body.update(candidate=request["revision"])
                 state = "prepared"
-            elif op == "sent" and state in ("prepared", "undo"):
-                revision = request["revision"]
-                if not re.fullmatch("[a-f0-9]{40}", revision):
-                    raise ValueError("bad revision")
-                if state == "prepared":
-                    body["revision"], state = revision, "verify"
-                else:
-                    body["reverted"], state = revision, "restored"
-            elif op == "conflict" or (op in ("failed", "changed") and state != "undo"):
+            elif op == "published" and state == "prepared" and not body.get("published"):
+                if not re.fullmatch("[a-f0-9]{40}", request["revision"]):
+                    raise ValueError("invalid publication")
+                body["published"] = request["revision"]
+            elif op == "renew":
+                db.execute("UPDATE jobs SET expires=? WHERE id=?", (now + 3600, key))
+                return {"ok": True}
+            elif op in ("changed", "rejected", "conflict") or (
+                    state == "prepared" and body.get("published") and op in ("deployed", "reverted")):
                 db.execute("UPDATE jobs SET result=? WHERE id=?", (op, key))
                 return {"ok": True}
             else:
-                raise ValueError("invalid transition")
+                raise ValueError("bad project transition")
             db.execute("UPDATE jobs SET state=?,body=?,lease=NULL,expires=0 WHERE id=?",
                        (state, json.dumps(body), key))
             return {"ok": True}
-
-    def ready(self):
-        with self.tx() as db:
-            return db.execute("""SELECT * FROM jobs WHERE result IS NULL
-                AND state IN ('verify','restored') ORDER BY rowid LIMIT 1""").fetchone()
-
-    def finish(self, key, outcome):
-        with self.tx() as db:
-            if outcome == "undo":
-                db.execute("UPDATE jobs SET state='undo' WHERE id=?", (key,))
-            else:
-                db.execute("UPDATE jobs SET result=? WHERE id=?", (outcome, key))
 
     def notice(self, admin):
         with self.tx() as db:
@@ -147,8 +112,8 @@ def observe_rpc(request, response, path=Path("logs/observability.sqlite3")):
             return
         now = time.time()
         op = request["op"]
-        if op not in {"claim", "release", "stage", "published", "rejected", "renew", "prepare",
-                      "sent", "deployed", "reverted", "failed", "conflict", "changed"}:
+        if op not in {"claim", "release", "stage", "published", "rejected", "renew",
+                      "deployed", "reverted", "conflict", "changed"}:
             return
         key = response.get("id") if op == "claim" else request.get("id")
         event = "worker_poll" if op == "claim" else "rsi_step"
